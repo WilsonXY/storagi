@@ -406,7 +406,7 @@
             </div>
             <button
               type="submit"
-              class="btn btn-primary"
+              class="btn btn-primary save-tick"
               id="retention-save"
               aria-label="Save retention"
               title="Save retention"
@@ -482,6 +482,81 @@
           >
             <span class="knob"></span>
           </button>
+        </div>
+        <hr class="set-divider" />
+        <div class="agents">
+          <div class="set-row agents-row" id="agents-card">
+            <div class="set-text">
+              <h2 id="agents-label">Agents</h2>
+              <p class="muted" id="agents-desc">
+                Let AI agents on your other computers use the shelf with the
+                storagi command. They can list, upload and download files, and
+                read and send text. They can't delete anything or change
+                settings.
+              </p>
+              <p
+                class="muted"
+                id="agents-status"
+                role="status"
+                aria-live="polite"
+              ></p>
+            </div>
+            <button
+              type="button"
+              class="btn retention-trigger agent-connect"
+              id="agent-connect"
+              aria-expanded="false"
+              aria-controls="agent-pair"
+            >
+              Connect an agent
+            </button>
+            <div class="agents-foot">
+              <form class="agent-pair" id="agent-pair" hidden>
+                <input
+                  type="text"
+                  class="agent-code mono"
+                  id="agent-code"
+                  placeholder="Enter code…"
+                  aria-label="Code shown by the agent"
+                  autocomplete="off"
+                  autocapitalize="characters"
+                  spellcheck="false"
+                  enterkeyhint="go"
+                />
+                <button
+                  type="submit"
+                  class="btn btn-primary save-tick"
+                  id="agent-lookup"
+                  aria-label="Check code"
+                  title="Check code"
+                  disabled
+                >
+                  <svg class="i" viewBox="0 0 16 16" aria-hidden="true">
+                    <path d="m3.5 8 3 3 6-6" />
+                  </svg>
+                  <span class="spin" aria-hidden="true" hidden></span>
+                </button>
+              </form>
+              <button
+                type="button"
+                class="btn btn-ghost btn-sm agents-toggle"
+                id="agents-toggle"
+                aria-expanded="false"
+                aria-controls="agents-panel"
+              >
+                Connected
+                <svg class="i" viewBox="0 0 16 16" aria-hidden="true">
+                  <path d="m6 4 4 4-4 4" />
+                </svg>
+              </button>
+            </div>
+          </div>
+          <div class="agents-panel" id="agents-panel" hidden>
+            <ul id="agents-list" aria-label="Connected agents"></ul>
+            <p class="muted" id="agents-empty" hidden>
+              No agents connected yet.
+            </p>
+          </div>
         </div>
       </section>
       <div
@@ -589,7 +664,7 @@
 </div>
 
 <dialog
-  class="confirm-pop paste-confirm"
+  class="confirm-pop paste-confirm set-confirm"
   id="retention-confirm"
   aria-labelledby="retention-title"
   aria-describedby="retention-note"
@@ -602,6 +677,24 @@
     </button>
     <button type="button" class="btn btn-danger-text" id="retention-apply">
       Delete copies and save
+    </button>
+  </div>
+</dialog>
+<!-- Opens only after the owner checks a pairing code. -->
+<dialog
+  class="confirm-pop paste-confirm set-confirm"
+  id="agent-confirm"
+  aria-labelledby="agent-confirm-title"
+  aria-describedby="agent-confirm-note"
+>
+  <p class="cp-title" id="agent-confirm-title"></p>
+  <p class="cp-note" id="agent-confirm-note"></p>
+  <div class="cp-actions">
+    <button type="button" class="btn btn-ghost" id="agent-cancel">
+      Cancel
+    </button>
+    <button type="button" class="btn btn-primary" id="agent-approve">
+      Approve
     </button>
   </div>
 </dialog>

@@ -26,6 +26,7 @@ import {
 import { KoiPond, KoiMark, orbitLoader } from './koi';
 import { esc, blocks, blockCount, createToast } from './ui';
 import { createTextShelf } from './text-shelf';
+import { createAgents } from './agents';
 import { rowGestures } from './gestures';
 export type ShelfFile = {
   id: string;
@@ -441,6 +442,10 @@ export async function createDashboard(
     () => auto.now(),
   );
   cleanups.push(texts.destroy);
+  const agents = createAgents(root, (path, method, body) =>
+    request(path, method, undefined, body),
+  );
+  cleanups.push(agents.destroy);
   function renderFresh() {
     if (!active) return;
     const lastGood = auto.last ? clock(auto.last) : '—';
@@ -1185,6 +1190,7 @@ export async function createDashboard(
       renderRetention();
       void auto.now();
     }
+    if (name === 'settings' && app.dataset.view !== 'settings') agents.reset();
     app.dataset.view = name;
     if (!isInboxView()) sel.clear();
     const settings = name === 'settings';
@@ -1593,13 +1599,8 @@ export async function createDashboard(
       closeSignout();
   });
   listen(window, 'keydown', (e: KeyboardEvent) => {
-    // The paste confirmation owns the keyboard while it is open.
-    if (
-      !active ||
-      $<HTMLDialogElement>('#paste-confirm').open ||
-      retentionDialog.open
-    )
-      return;
+    // An open confirmation owns the keyboard.
+    if (!active || root.querySelector('dialog[open]')) return;
     if (!retentionOptions.hidden) {
       if (e.key === 'Escape') {
         e.preventDefault();
