@@ -35,7 +35,7 @@
 ## Verification
 
 - `npm ci --ignore-scripts` at the repo root (Prettier only), then `npx prettier --write` and `npx prettier --check` on every changed web file: clean.
-- `~/.local/share/kook/scripts/remote-run.sh npm ci --prefix web`: ok.
+- `remote-run.sh npm ci --prefix web`: ok.
 - `remote-run.sh npx --prefix web vitest run --root web tests/agents.test.ts`: 7/7 passed.
 - Final `remote-run.sh` of `npm test --prefix web`: 16 files, 206 tests passed (existing retention, dashboard and text tests included). `npm run typecheck --prefix web`: exit 0. `npm run build --prefix web`: exit 0.
 - The tests cover: expand and collapse by the button and by Escape, with `aria-expanded` and focus; the tick staying disabled for 7 or 9 letters and blocking a direct submit; normalised code, CSRF header, busy spinner, confirm title and focus, Approve CSRF, `is-saved` flash, list refresh (`desk Codex · never used`, `laptop Claude · last used 2 min ago`) and collapse after 900 ms; Cancel and the dialog `cancel` (Escape) event; 404, 409, approve-404 and network messages; the list empty state and Disconnect with CSRF and focus; agent names rendered as text; `access()` and `ago()`.
@@ -43,10 +43,19 @@
 
 ## Findings and limitations
 
-- Tested only against mocked endpoints; the real stage 271 server was not exercised. The web code accepts `scopes` as an array or a space-separated string, because the contract doesn't fix the JSON shape.
+- Tested only against mocked endpoints; the real stage 271 server was not exercised. `scopes` was first accepted as an array or a space-separated string; the review fixes below narrowed it to an array.
 - The relative time is computed when the list renders and does not tick while the list stays open.
 - Disconnect acts at once, without a confirm, as briefed. An agent can pair again with a new code.
 - Deviation from the sketch: the expanded sketch shows no Connected toggle, but here it stays at the bottom left, on the same line as the code box.
+
+## Review fixes (2026-12-04)
+
+The coordinator committed this stage with owner-requested polish at `e993598`: the confirm box shows the requested access as a ✓/✕ permissions table (`access()` returns its rows), the Connected list joins the card at the card's width, the description is shorter, and list rows read `name · 2 min ago`. The coordinator's review then asked for these fixes, which are uncommitted for the coordinator:
+
+- After Approve there is still one list refresh. The server now creates the agent row at approval, so that refresh already lists it. The 900 ms collapse timer no longer clears the status line, so a failed refresh stays visible. It moves focus to Connect an agent only when focus would disappear with the code form; if the owner has already moved it, for example into the Connected list, focus stays there.
+- `access()` and the permissions table take `scopes: string[]` only. The test and preview mocks return arrays, and approve inserts the agent, as the real server does.
+- New test: after Approve, a failed list refresh keeps its message through the collapse, and focus moved into the list stays there. With the old timer this test fails; with the fix it passes.
+- Verification: Prettier on the changed files. Through `remote-run.sh`: `npm test --prefix web` passed 16 files and 207 tests (8 in `agents.test.ts`), and `npm run typecheck --prefix web` and `npm run build --prefix web` exited 0.
 
 ## Handoff
 

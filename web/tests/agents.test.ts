@@ -42,7 +42,8 @@ async function mount(handlers: Record<string, Handler> = {}) {
       scopes: ['files:read', 'files:write', 'text:read', 'text:write'],
       createdAt: new Date(Date.now() - 86400000).toISOString(),
       expiresAt: new Date(Date.now() + 29 * 86400000).toISOString(),
-      lastUsedAt: new Date(Date.now() - 2 * 60000).toISOString(),
+      lastUsedAt: new Date(Date.now() - 2 * 60000).toISOString() as
+        string | null,
     },
   ];
   const fetcher = vi.fn(async (url: RequestInfo | URL, init?: RequestInit) => {
@@ -55,7 +56,7 @@ async function mount(handlers: Record<string, Handler> = {}) {
     if (key === 'POST /api/agent/pairings/lookup')
       return Response.json({
         name: 'desk Codex',
-        scopes: 'files:read files:write text:read text:write',
+        scopes: ['files:read', 'files:write', 'text:read', 'text:write'],
         expiresAt: new Date(Date.now() + 600000).toISOString(),
       });
     if (key === 'POST /api/agent/pairings/approve') {
@@ -64,11 +65,11 @@ async function mount(handlers: Record<string, Handler> = {}) {
           ...agents[0],
           id: 'a2',
           name: 'desk Codex',
-          lastUsedAt: null as unknown as string,
+          lastUsedAt: null,
         },
         ...agents,
       ];
-      return Response.json({ name: 'desk Codex', scopes: [] });
+      return Response.json({ name: 'desk Codex', scopes: agents[0].scopes });
     }
     if (key.startsWith('DELETE /api/agents/')) {
       agents = agents.filter((a) => !key.endsWith(`/${a.id}`));
@@ -146,7 +147,7 @@ test('lookup opens the confirm box; Approve flashes, collapses and refreshes the
       await new Promise<void>((resolve) => (release = resolve));
       return Response.json({
         name: 'desk Codex',
-        scopes: 'files:read files:write text:read text:write',
+        scopes: ['files:read', 'files:write', 'text:read', 'text:write'],
         expiresAt: new Date().toISOString(),
       });
     },
@@ -212,6 +213,43 @@ test('lookup opens the confirm box; Approve flashes, collapses and refreshes the
   expect(document.activeElement?.id).toBe('agent-connect');
 });
 
+test('the collapse after Approve keeps a later status and leaves moved focus alone', async () => {
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+  let listing: Handler = () => {
+    throw new TypeError('Failed to fetch');
+  };
+  await mount({ 'GET /api/agents': (init) => listing(init) });
+  const approve = async () => {
+    click('#agent-connect');
+    type('BCDF-GHJK');
+    click('#agent-lookup');
+    await tick();
+    click('#agent-approve');
+    await tick();
+  };
+  await approve();
+  const status = $('#agents-status');
+  expect(status.textContent).toBe(
+    "Couldn't reach the host. Check your connection and try again.",
+  );
+  vi.advanceTimersByTime(900);
+  expect($('#agent-pair').hidden).toBe(true);
+  expect(status.textContent).toBe(
+    "Couldn't reach the host. Check your connection and try again.",
+  );
+  listing = () =>
+    Response.json({
+      agents: [{ id: 'a9', name: 'desk Codex', lastUsedAt: null }],
+    });
+  await approve();
+  expect(status.textContent).toBe('');
+  const off = $<HTMLButtonElement>('#agents-list [data-agent="a9"]');
+  off.focus();
+  vi.advanceTimersByTime(900);
+  expect($('#agent-pair').hidden).toBe(true);
+  expect(document.activeElement).toBe(off);
+});
+
 test('Cancel and Escape close the confirm box without approving', async () => {
   const fetcher = await mount();
   click('#agent-connect');
@@ -256,7 +294,7 @@ test('an unknown code, too many agents and a network failure show in the status 
   type('BCDF-GHJL');
   expect(status.textContent).toBe('');
   lookup = () =>
-    Response.json({ name: 'x', scopes: 'files:read', expiresAt: '' });
+    Response.json({ name: 'x', scopes: ['files:read'], expiresAt: '' });
   click('#agent-lookup');
   await tick();
   click('#agent-approve');
@@ -317,17 +355,17 @@ test('agent names stay text and access reads in plain words', async () => {
   click('#agents-toggle');
   await tick();
   expect(document.querySelector('#agents-list img')).toBeNull();
-  const rows = (scopes: string[] | string) =>
+  const rows = (scopes: string[]) =>
     access(scopes).map(({ label, what }) => `${label}: ${what}`);
   expect(rows(['files:read'])).toEqual([
     'Files: List, download',
     'Never: Delete, change settings',
   ]);
-  expect(rows('text:write')).toEqual([
+  expect(rows(['text:write'])).toEqual([
     'Text: Send',
     'Never: Delete, change settings',
   ]);
-  expect(rows('files:write text:read')).toEqual([
+  expect(rows(['files:write', 'text:read'])).toEqual([
     'Files: Upload',
     'Text: Read',
     'Never: Delete, change settings',

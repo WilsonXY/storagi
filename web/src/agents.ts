@@ -10,11 +10,10 @@ const CODE = /[^BCDFGHJKLMNPQRSTVWXZ]/g;
 export const normalizeCode = (value: string) =>
   value.toUpperCase().replace(CODE, '');
 // Plain words for the scopes an agent asks for.
-export function access(scopes: string[] | string) {
-  const list = Array.isArray(scopes) ? scopes : scopes.split(' ');
+export function access(scopes: string[]) {
   const pick = (...pairs: [string, string][]) =>
     pairs
-      .filter(([scope]) => list.includes(scope))
+      .filter(([scope]) => scopes.includes(scope))
       .map(([, word]) => word)
       .join(', ');
   return [
@@ -37,7 +36,7 @@ export function access(scopes: string[] | string) {
     }));
 }
 // One row per permission group: a tick or cross, the group, and its actions.
-function permissions(scopes: string[] | string) {
+function permissions(scopes: string[]) {
   const svg = 'http://www.w3.org/2000/svg';
   return access(scopes).flatMap(({ allowed, label, what }) => {
     const icon = document.createElementNS(svg, 'svg'),
@@ -100,7 +99,7 @@ export function createAgents(root: HTMLElement, request: Request) {
     savedTimer = undefined;
     tick.classList.remove('is-saved');
   }
-  function expand(open: boolean, focus = true) {
+  function expand(open: boolean, focus = true, clearStatus = true) {
     clearSaved();
     if (!open) {
       if (dialog.open) dialog.close();
@@ -109,7 +108,7 @@ export function createAgents(root: HTMLElement, request: Request) {
     }
     form.hidden = !open;
     connect.setAttribute('aria-expanded', String(open));
-    say();
+    if (clearStatus) say();
     render();
     if (focus) (open ? input : connect).focus();
   }
@@ -173,7 +172,14 @@ export function createAgents(root: HTMLElement, request: Request) {
       render();
       tick.classList.add('is-saved');
       connect.focus();
-      savedTimer = setTimeout(() => expand(false), 900);
+      // Collapse after the flash, keeping any status the list refresh set and
+      // leaving focus alone unless it would vanish with the code form.
+      savedTimer = setTimeout(() => {
+        const lost =
+          form.contains(document.activeElement) ||
+          document.activeElement === document.body;
+        expand(false, lost, false);
+      }, 900);
       await show(true);
     } catch (error) {
       say(
