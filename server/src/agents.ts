@@ -2,15 +2,16 @@ import { randomInt } from 'node:crypto';
 import { HttpError, DAY, type Storage } from './storage.js';
 import { hash, random } from './auth.js';
 
-// Agent access: a device-style pairing the owner approves in Settings, then a hashed `stgi_` bearer token.
+// Agent access: the agent gets its `stgi_` token at once; the owner's approval in Settings turns the pairing into a live agent.
 export const SCOPES = ['files:read', 'files:write', 'text:read', 'text:write'];
 export type Agent = { id: string; name: string; scopes: string[] };
 const LETTERS = 'BCDFGHJKLMNPQRSTVWXZ',
   PAIRING_LIFETIME = 10 * 60000,
   TOKEN_LIFETIME = 30 * DAY,
-  MAX_PAIRINGS = 5,
+  MAX_PAIRINGS = 100,
   MAX_AGENTS = 20;
 type Pairing = {
+  hash: string;
   userCode: string;
   name: string;
   scopes: string;
@@ -56,18 +57,20 @@ export class Agents {
         'Scopes must be a nonempty list of ' + SCOPES.join(', '),
       );
     const scopes = SCOPES.filter((scope) => requested.includes(scope)),
-      deviceSecret = random();
+      token = 'stgi_' + random();
     return this.db
       .transaction(() => {
         this.prune();
+        // A full table drops its oldest pairings rather than refusing new ones.
         const live = this.db
           .prepare('SELECT COUNT(*) n FROM agent_pairings')
           .get() as { n: number };
         if (live.n >= MAX_PAIRINGS)
-          throw new HttpError(
-            429,
-            'Too many agents are waiting to pair; try again in a few minutes',
-          );
+          this.db
+            .prepare(
+              'DELETE FROM agent_pairings WHERE rowid IN (SELECT rowid FROM agent_pairings ORDER BY createdAt,rowid LIMIT ?)',
+            )
+            .run(live.n - MAX_PAIRINGS + 1);
         let userCode: string;
         do
           userCode = Array.from(
@@ -83,64 +86,43 @@ export class Agents {
           expiresAt = now + PAIRING_LIFETIME;
         this.db
           .prepare(
-            'INSERT INTO agent_pairings (deviceHash,userCode,name,scopes,createdAt,expiresAt) VALUES (?,?,?,?,?,?)',
+            'INSERT INTO agent_pairings (hash,userCode,name,scopes,createdAt,expiresAt) VALUES (?,?,?,?,?,?)',
           )
-          .run(
-            hash(deviceSecret),
-            userCode,
-            name,
-            scopes.join(' '),
-            now,
-            expiresAt,
-          );
+          .run(hash(token), userCode, name, scopes.join(' '), now, expiresAt);
         return {
           userCode: userCode.slice(0, 4) + '-' + userCode.slice(4),
-          deviceSecret,
+          token,
           expiresAt: iso(expiresAt),
           interval: 5,
         };
       })
       .immediate();
   }
-  // Undefined while the owner has not approved; the token is issued once, in the same transaction that deletes the pairing.
+  // The agent once approved, undefined while pending; 404 when neither exists.
   poll(body: unknown) {
-    const secret = field(body, 'deviceSecret');
-    if (typeof secret !== 'string')
-      throw new HttpError(400, 'deviceSecret required');
-    const digest = hash(secret);
-    return this.db
-      .transaction(() => {
-        const now = this.storage.now(),
-          row = this.db
-            .prepare(
-              'SELECT name,scopes,approvedAt FROM agent_pairings WHERE deviceHash=? AND expiresAt>?',
-            )
-            .get(digest, now) as
-            (Pairing & { approvedAt: number | null }) | undefined;
-        if (!row) throw new HttpError(404, 'Pairing not found or expired');
-        if (row.approvedAt === null) return;
-        const token = 'stgi_' + random(),
-          id = crypto.randomUUID(),
-          expiresAt = now + TOKEN_LIFETIME;
-        this.db
-          .prepare(
-            'INSERT INTO agent_tokens (hash,id,name,scopes,createdAt,expiresAt) VALUES (?,?,?,?,?,?)',
-          )
-          .run(hash(token), id, row.name, row.scopes, now, expiresAt);
-        this.db
-          .prepare('DELETE FROM agent_pairings WHERE deviceHash=?')
-          .run(digest);
-        return {
-          token,
-          agent: {
-            id,
-            name: row.name,
-            scopes: row.scopes.split(' '),
-            expiresAt: iso(expiresAt),
-          },
-        };
-      })
-      .immediate();
+    const token = field(body, 'token');
+    if (typeof token !== 'string') throw new HttpError(400, 'token required');
+    const digest = hash(token),
+      now = this.storage.now(),
+      agent = this.db
+        .prepare(
+          'SELECT id,name,scopes,expiresAt FROM agent_tokens WHERE hash=? AND expiresAt>?',
+        )
+        .get(digest, now) as
+        | { id: string; name: string; scopes: string; expiresAt: number }
+        | undefined;
+    if (agent)
+      return {
+        ...agent,
+        scopes: agent.scopes.split(' '),
+        expiresAt: iso(agent.expiresAt),
+      };
+    if (
+      !this.db
+        .prepare('SELECT 1 FROM agent_pairings WHERE hash=? AND expiresAt>?')
+        .get(digest, now)
+    )
+      throw new HttpError(404, 'Pairing not found or expired');
   }
   private pending(body: unknown): Pairing {
     const input = field(body, 'userCode');
@@ -148,7 +130,7 @@ export class Agents {
       throw new HttpError(400, 'userCode required');
     const row = this.db
       .prepare(
-        'SELECT userCode,name,scopes,expiresAt FROM agent_pairings WHERE userCode=? AND approvedAt IS NULL AND expiresAt>?',
+        'SELECT hash,userCode,name,scopes,expiresAt FROM agent_pairings WHERE userCode=? AND expiresAt>?',
       )
       .get(
         input.toUpperCase().replace(/[^BCDFGHJKLMNPQRSTVWXZ]/g, ''),
@@ -170,20 +152,30 @@ export class Agents {
       .transaction(() => {
         const row = this.pending(body),
           now = this.storage.now();
-        // Approved pairings not yet collected count too, so the cap holds.
         const connected = this.db
-          .prepare(
-            'SELECT (SELECT COUNT(*) FROM agent_tokens WHERE expiresAt>?)+(SELECT COUNT(*) FROM agent_pairings WHERE approvedAt IS NOT NULL AND expiresAt>?) n',
-          )
-          .get(now, now) as { n: number };
+          .prepare('SELECT COUNT(*) n FROM agent_tokens WHERE expiresAt>?')
+          .get(now) as { n: number };
         if (connected.n >= MAX_AGENTS)
           throw new HttpError(
             409,
             `${MAX_AGENTS} agents are already connected; disconnect one first`,
           );
+        // The agent exists from approval; its token is the one the agent received at start.
         this.db
-          .prepare('UPDATE agent_pairings SET approvedAt=? WHERE userCode=?')
-          .run(now, row.userCode);
+          .prepare(
+            'INSERT INTO agent_tokens (hash,id,name,scopes,createdAt,expiresAt) VALUES (?,?,?,?,?,?)',
+          )
+          .run(
+            row.hash,
+            crypto.randomUUID(),
+            row.name,
+            row.scopes,
+            now,
+            now + TOKEN_LIFETIME,
+          );
+        this.db
+          .prepare('DELETE FROM agent_pairings WHERE hash=?')
+          .run(row.hash);
         return { name: row.name, scopes: row.scopes.split(' ') };
       })
       .immediate();

@@ -26,11 +26,11 @@ npm install -g ./cli
 storagi login --url https://your-storagi.example [--name "Desk agent"]
 ```
 
-The CLI prints a code such as `BCDF-GHJK` to stderr and waits. On the shelf, open **Settings → Agents → Connect an agent**, enter the code and approve. The default name is `<hostname> agent`; the owner sees it when approving, and items the agent creates show it as their source. The code expires after ten minutes; then `login` exits 1 and you can run it again.
+The CLI prints a code such as `BCDF-GHJK` to stderr and waits. On the shelf, open **Settings → Agents → Connect an agent**, enter the code and approve. The default name is `<hostname> agent`; the owner sees it when approving, and items the agent creates show it as their source. The code expires after ten minutes; then `login` exits 1 and you can run it again. The config is saved only once the owner has approved.
 
 The URL must be `https://`, except `http://localhost`, `http://127.0.0.1` or `http://[::1]` for local development.
 
-The token is saved to `$XDG_CONFIG_HOME/storagi/config.json` (default `~/.config/storagi/config.json`), or `%APPDATA%\storagi\config.json` on Windows, as `{url, token}`. On Linux and macOS the file is created with mode 0600 in a 0700 folder. `STORAGI_URL` and `STORAGI_TOKEN` override the saved values, for example in CI or a container. The CLI never prints the token.
+The token is saved to `$XDG_CONFIG_HOME/storagi/config.json` (default `~/.config/storagi/config.json`), or `%APPDATA%\storagi\config.json` on Windows, as `{url, token}`. It is written to a new temporary file with mode 0600 (in a 0700 folder on Linux and macOS) and renamed over `config.json`, so an interrupted login never leaves a truncated config and a symlink at that path is replaced rather than followed. `STORAGI_URL` and `STORAGI_TOKEN` override the saved values, for example in CI or a container. The CLI never prints the token.
 
 `storagi logout` deletes the saved token. It cannot revoke the token on the server: the owner disconnects the agent under **Settings → Agents → Connected**. Tokens expire after 30 days.
 
@@ -47,7 +47,7 @@ The token is saved to `$XDG_CONFIG_HOME/storagi/config.json` (default `~/.config
 | `text send <text\|->`             | Send Text. Several words are joined with spaces; `-` reads stdin                                                                            |
 | `text ls`                         | List Text, newest first                                                                                                                     |
 
-`pull` never overwrites an existing file unless you pass `--force`. It strips path separators, control characters and characters Windows does not allow from the server's file name, and renames `.`, `..` and Windows device names, so a file always lands where you asked.
+`pull` never overwrites an existing file unless you pass `--force`. It replaces path separators, C0 and C1 control characters and characters Windows does not allow in the server's file name, turns leading dots into `_` (so it never creates dotfiles such as `.envrc`), and renames `..` and Windows device names, so a file always lands where you asked. The printed path has terminal control characters removed.
 
 An upload interrupted by a network failure resumes within the same run. If the process itself stops, the next `push` starts that file again; the server deletes the unfinished copy after 24 hours.
 

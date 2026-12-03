@@ -1,6 +1,15 @@
 #!/usr/bin/env node
 import { createReadStream, createWriteStream } from 'node:fs';
-import { chmod, mkdir, readFile, rm, stat, writeFile } from 'node:fs/promises';
+import { randomBytes } from 'node:crypto';
+import {
+  chmod,
+  mkdir,
+  readFile,
+  rename,
+  rm,
+  stat,
+  writeFile,
+} from 'node:fs/promises';
 import { hostname, homedir } from 'node:os';
 import path from 'node:path';
 import { Readable } from 'node:stream';
@@ -163,47 +172,56 @@ async function login(values: { url?: string; name?: string }, asJSON: boolean) {
     })
   ).json()) as {
     userCode: string;
-    deviceSecret: string;
+    token: string;
     expiresAt: string;
     interval: number;
   };
-  const expires = new Date(started.expiresAt);
   say(
     `Open ${url} → Settings → Agents → Connect an agent, and enter ${started.userCode}\n` +
-      `The code expires at ${expires.toLocaleTimeString()}. Waiting for approval…`,
+      `The code expires at ${new Date(started.expiresAt).toLocaleTimeString()}. Waiting for approval…`,
   );
   // STORAGI_TEST_POLL_MS is for tests only: it shortens the poll interval.
   const wait =
     Number(process.env.STORAGI_TEST_POLL_MS) || started.interval * 1000;
-  for (;;) {
+  // A local, clock-independent limit so an unreachable server can't keep login waiting forever.
+  const giveUp = performance.now() + 15 * 60000;
+  while (performance.now() < giveUp) {
     await new Promise((r) => setTimeout(r, wait));
-    if (Date.now() > expires.getTime()) break;
     let response: Response;
     try {
       response = await fetch(url + '/api/agent/pairings/poll', {
         method: 'POST',
         headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({ deviceSecret: started.deviceSecret }),
+        body: JSON.stringify({ token: started.token }),
         redirect: 'error',
       });
     } catch {
-      continue; // keep waiting through network blips until the code expires
+      continue; // keep waiting through network blips; the server's 404 ends the wait
     }
     if (response.status === 202) continue;
     if (response.status === 404) break;
     if (response.status !== 200)
       await failed(response.status, () => response.json());
-    const { token, agent } = (await response.json()) as {
-      token: string;
+    const { agent } = (await response.json()) as {
       agent: { id: string; name: string; scopes: string[]; expiresAt: string };
     };
-    const file = configPath();
+    // A fresh private file renamed over the config: the token never sits in a looser file,
+    // an interrupted write cannot truncate the config, and a symlink there is replaced, not followed.
+    const file = configPath(),
+      temp = `${file}.${randomBytes(6).toString('hex')}.tmp`;
     await mkdir(path.dirname(file), { recursive: true, mode: 0o700 });
     await chmod(path.dirname(file), 0o700);
-    await writeFile(file, JSON.stringify({ url, token }, null, 2) + '\n', {
-      mode: 0o600,
-    });
-    await chmod(file, 0o600);
+    try {
+      await writeFile(
+        temp,
+        JSON.stringify({ url, token: started.token }, null, 2) + '\n',
+        { flag: 'wx', mode: 0o600 },
+      );
+      await rename(temp, file);
+    } catch (error) {
+      await rm(temp, { force: true });
+      throw error;
+    }
     if (asJSON) out(JSON.stringify({ url, agent }));
     else out(`Connected to ${url} as ${clean(agent.name)}.`);
     return;
@@ -225,9 +243,10 @@ const when = (iso: string) => iso.slice(0, 16).replace('T', ' ');
 // A safe local filename from an untrusted server-provided name.
 function safeName(raw: string) {
   let name = raw
-    .replace(/[\x00-\x1f\x7f<>:"/\\|?*\u202a-\u202e\u2066-\u2069]/g, '_')
-    .replace(/[. ]+$/, '');
-  if (!name || name === '.' || name === '..') name = 'download';
+    .replace(/[\x00-\x1f\x7f-\x9f<>:"/\\|?*\u202a-\u202e\u2066-\u2069]/g, '_')
+    .replace(/[. ]+$/, '')
+    .replace(/^\.+/, '_'); // no dotfiles such as .envrc or .npmrc
+  if (!name) name = 'download';
   if (/^(con|prn|aux|nul|com\d|lpt\d)(\.|$)/i.test(name)) name = '_' + name;
   return name;
 }
@@ -326,7 +345,7 @@ async function pull(
   }
   const bytes = (await stat(target)).size;
   if (asJSON) out(JSON.stringify({ id, path: target, size: bytes }));
-  else out(target);
+  else out(clean(target));
 }
 
 async function readStdin() {

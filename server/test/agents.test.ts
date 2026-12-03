@@ -24,13 +24,13 @@ async function start(f: F, name = 'Desk agent', scopes?: string[]) {
   assert.equal(response.status, 201, await response.clone().text());
   return (await response.json()) as {
     userCode: string;
-    deviceSecret: string;
+    token: string;
     expiresAt: string;
     interval: number;
   };
 }
 async function pair(f: F, name = 'Desk agent', scopes?: string[]) {
-  const { userCode, deviceSecret } = await start(f, name, scopes);
+  const { userCode, token } = await start(f, name, scopes);
   const approved = await post(
     f,
     '/api/agent/pairings/approve',
@@ -38,38 +38,54 @@ async function pair(f: F, name = 'Desk agent', scopes?: string[]) {
     owner(f),
   );
   assert.equal(approved.status, 200, await approved.clone().text());
-  const issued = await post(f, '/api/agent/pairings/poll', { deviceSecret });
-  assert.equal(issued.status, 200);
-  return (await issued.json()) as {
-    token: string;
+  const polled = await post(f, '/api/agent/pairings/poll', { token });
+  assert.equal(polled.status, 200);
+  const { agent } = (await polled.json()) as {
     agent: { id: string; name: string; scopes: string[]; expiresAt: string };
   };
+  return { token, agent };
 }
 const agents = async (f: F) => {
   const response = await f.request('/api/agents', { headers: f.headers });
   assert.equal(response.status, 200);
   return (await response.json()).agents;
 };
+const count = (f: F, table: string) =>
+  (
+    f.app.storage.db.prepare(`SELECT COUNT(*) n FROM ${table}`).get() as {
+      n: number;
+    }
+  ).n;
 
-test('pairing flow issues a hashed stgi_ token once after owner approval', async () => {
+test('approve creates the agent at once for the token issued at start', async () => {
   const f = await fixture();
   try {
     const now = f.now();
     const started = await start(f, '  Desk agent  ');
+    assert.deepEqual(Object.keys(started).sort(), [
+      'expiresAt',
+      'interval',
+      'token',
+      'userCode',
+    ]);
     assert.match(
       started.userCode,
       /^[BCDFGHJKLMNPQRSTVWXZ]{4}-[BCDFGHJKLMNPQRSTVWXZ]{4}$/,
     );
-    assert.match(started.deviceSecret, /^[A-Za-z0-9_-]{43}$/);
+    assert.match(started.token, /^stgi_[A-Za-z0-9_-]{43}$/);
     assert.equal(started.interval, 5);
     assert.equal(started.expiresAt, new Date(now + 10 * 60000).toISOString());
     const poll = () =>
-      post(f, '/api/agent/pairings/poll', {
-        deviceSecret: started.deviceSecret,
-      });
+      post(f, '/api/agent/pairings/poll', { token: started.token });
     const pending = await poll();
     assert.equal(pending.status, 202);
     assert.deepEqual(await pending.json(), { status: 'pending' });
+    // A token whose pairing is not approved yet opens nothing.
+    const early = await f.request('/api/files', {
+      headers: bearer(started.token),
+    });
+    assert.equal(early.status, 401);
+    assert.equal(early.headers.get('www-authenticate'), 'Bearer');
 
     // Owner-only steps: no session, no CSRF, and cross-site requests fail.
     const code = ' ' + started.userCode.toLowerCase().replace('-', ' - ');
@@ -108,6 +124,7 @@ test('pairing flow issues a hashed stgi_ token once after owner approval', async
       ).status,
       404,
     );
+    f.setNow(now + 1000);
     const approved = await post(
       f,
       '/api/agent/pairings/approve',
@@ -119,53 +136,51 @@ test('pairing flow issues a hashed stgi_ token once after owner approval', async
       name: 'Desk agent',
       scopes: ALL,
     });
-    f.setNow(now + 1000);
-    const issued = await poll();
-    assert.equal(issued.status, 200);
-    const body = await issued.json();
-    assert.match(body.token, /^stgi_[A-Za-z0-9_-]{43}$/);
-    assert.match(body.agent.id, /^[a-f0-9-]{36}$/);
-    assert.deepEqual(body.agent, {
-      id: body.agent.id,
+    // The agent is connected before the CLI polls again; the pairing is gone.
+    const [listed] = await agents(f);
+    assert.match(listed.id, /^[a-f0-9-]{36}$/);
+    assert.deepEqual(listed, {
+      id: listed.id,
       name: 'Desk agent',
       scopes: ALL,
+      createdAt: new Date(now + 1000).toISOString(),
       expiresAt: new Date(now + 1000 + 30 * DAY).toISOString(),
+      lastUsedAt: null,
     });
-    // Issued once: the pairing is gone and the token is stored only as a hash.
-    assert.equal((await poll()).status, 404);
-    const db = f.app.storage.db;
-    assert.equal(
-      (
-        db.prepare('SELECT COUNT(*) n FROM agent_pairings').get() as {
-          n: number;
-        }
-      ).n,
-      0,
+    assert.equal(count(f, 'agent_pairings'), 0);
+    for (const route of ['lookup', 'approve'])
+      assert.equal(
+        (
+          await post(
+            f,
+            '/api/agent/pairings/' + route,
+            { userCode: code },
+            owner(f),
+          )
+        ).status,
+        404,
+      );
+    // Polls report the agent, repeatedly, without the token.
+    for (let i = 0; i < 2; i++) {
+      const polled = await poll();
+      assert.equal(polled.status, 200);
+      assert.deepEqual(await polled.json(), {
+        agent: {
+          id: listed.id,
+          name: 'Desk agent',
+          scopes: ALL,
+          expiresAt: listed.expiresAt,
+        },
+      });
+    }
+    // The token is stored only as a hash.
+    const stored = JSON.stringify(
+      f.app.storage.db.prepare('SELECT * FROM agent_tokens').all(),
     );
-    const stored = db.prepare('SELECT * FROM agent_tokens').all() as Record<
-      string,
-      unknown
-    >[];
-    assert.equal(stored.length, 1);
-    assert.ok(!JSON.stringify(stored).includes(body.token.slice(5)));
-    assert.ok(
-      !JSON.stringify(
-        db.prepare('SELECT * FROM agent_pairings').all(),
-      ).includes(started.deviceSecret),
-    );
+    assert.ok(!stored.includes(started.token.slice(5)));
 
-    assert.deepEqual(await agents(f), [
-      {
-        id: body.agent.id,
-        name: 'Desk agent',
-        scopes: ALL,
-        createdAt: new Date(now + 1000).toISOString(),
-        expiresAt: body.agent.expiresAt,
-        lastUsedAt: null,
-      },
-    ]);
     const files = await f.request('/api/files', {
-      headers: bearer(body.token),
+      headers: bearer(started.token),
     });
     assert.equal(files.status, 200);
     assert.equal(
@@ -174,15 +189,16 @@ test('pairing flow issues a hashed stgi_ token once after owner approval', async
     );
 
     const disconnect = () =>
-      f.request('/api/agents/' + body.agent.id, {
+      f.request('/api/agents/' + listed.id, {
         method: 'DELETE',
         headers: f.headers,
       });
     assert.equal((await disconnect()).status, 204);
     assert.equal((await disconnect()).status, 404);
     assert.deepEqual(await agents(f), []);
+    assert.equal((await poll()).status, 404);
     const rejected = await f.request('/api/files', {
-      headers: bearer(body.token),
+      headers: bearer(started.token),
     });
     assert.equal(rejected.status, 401);
     assert.equal(rejected.headers.get('www-authenticate'), 'Bearer');
@@ -229,7 +245,7 @@ test('pairing input is validated and public pairing refuses session cookies', as
           await post(
             f,
             url,
-            { name: 'x', deviceSecret: limited.deviceSecret },
+            { name: 'x', token: limited.token },
             { cookie: f.headers.cookie },
           )
         ).status,
@@ -266,9 +282,12 @@ test('pairing input is validated and public pairing refuses session cookies', as
       403,
     );
     assert.equal(
-      (await post(f, '/api/agent/pairings/poll', { deviceSecret: 'nope' }))
-        .status,
+      (await post(f, '/api/agent/pairings/poll', { token: 'nope' })).status,
       404,
+    );
+    assert.equal(
+      (await post(f, '/api/agent/pairings/poll', { deviceSecret: 'x' })).status,
+      400,
     );
   } finally {
     await f.close();
@@ -281,11 +300,8 @@ test('expired pairings cannot be polled, looked up or approved, and are pruned',
     const started = await start(f);
     f.setNow(f.now() + 10 * 60000);
     assert.equal(
-      (
-        await post(f, '/api/agent/pairings/poll', {
-          deviceSecret: started.deviceSecret,
-        })
-      ).status,
+      (await post(f, '/api/agent/pairings/poll', { token: started.token }))
+        .status,
       404,
     );
     for (const route of ['lookup', 'approve'])
@@ -301,29 +317,27 @@ test('expired pairings cannot be polled, looked up or approved, and are pruned',
         404,
       );
     await f.app.cleanup();
-    assert.equal(
-      (
-        f.app.storage.db
-          .prepare('SELECT COUNT(*) n FROM agent_pairings')
-          .get() as { n: number }
-      ).n,
-      0,
-    );
+    assert.equal(count(f, 'agent_pairings'), 0);
   } finally {
     await f.close();
   }
 });
 
-test('at most five live pairings and twenty connected agents', async () => {
+test('a full pairing table pushes out the oldest; twenty agents at most', async () => {
   const f = await fixture();
   try {
-    const pending = [];
-    for (let i = 0; i < 5; i++) pending.push(await start(f, 'agent ' + i));
-    const capped = await post(f, '/api/agent/pairings', { name: 'sixth' });
-    assert.equal(capped.status, 429);
-    assert.equal(typeof (await capped.json()).error, 'string');
-    f.setNow(f.now() + 10 * 60000);
-    await start(f, 'after expiry');
+    const first = await start(f, 'agent 0');
+    f.setNow(f.now() + 1);
+    const second = await start(f, 'agent 1');
+    for (let i = 2; i < 100; i++) await start(f, 'agent ' + i);
+    assert.equal(count(f, 'agent_pairings'), 100);
+    const newest = await start(f, 'agent 100');
+    assert.equal(count(f, 'agent_pairings'), 100);
+    const poll = (token: string) =>
+      post(f, '/api/agent/pairings/poll', { token });
+    assert.equal((await poll(first.token)).status, 404);
+    assert.equal((await poll(second.token)).status, 202);
+    assert.equal((await poll(newest.token)).status, 202);
 
     const insert = f.app.storage.db.prepare(
       'INSERT INTO agent_tokens (hash,id,name,scopes,createdAt,expiresAt) VALUES (?,?,?,?,?,?)',
@@ -350,6 +364,7 @@ test('at most five live pairings and twenty connected agents', async () => {
     assert.equal(refused.status, 409);
     assert.equal(typeof (await refused.json()).error, 'string');
     assert.equal((await agents(f)).length, 20);
+    assert.equal((await poll(last.token)).status, 202);
   } finally {
     await f.close();
   }

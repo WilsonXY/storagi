@@ -454,8 +454,8 @@ export async function createApp(config: Config, options: AppOptions = {}) {
         if (url.pathname === '/api/agent/pairings')
           json(res, 201, agents.start(body));
         else {
-          const issued = agents.poll(body);
-          if (issued) json(res, 200, issued);
+          const agent = agents.poll(body);
+          if (agent) json(res, 200, { agent });
           else json(res, 202, { status: 'pending' });
         }
         return;

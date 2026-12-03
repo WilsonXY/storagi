@@ -31,8 +31,9 @@
 
 ### Storage (SQLite, same database)
 
-- `agent_pairings(deviceHash TEXT PRIMARY KEY, userCode TEXT UNIQUE NOT NULL, name TEXT NOT NULL, scopes TEXT NOT NULL, createdAt INTEGER NOT NULL, expiresAt INTEGER NOT NULL, approvedAt INTEGER)`.
-  `deviceHash` is the SHA-256 of the long device secret. A pairing lives 10 minutes. Expired rows are pruned. The row is deleted when its token is issued.
+- `agent_pairings(hash TEXT PRIMARY KEY, userCode TEXT UNIQUE NOT NULL, name TEXT NOT NULL, scopes TEXT NOT NULL, createdAt INTEGER NOT NULL, expiresAt INTEGER NOT NULL)`.
+  `hash` is the SHA-256 of the token the agent received at start. A pairing lives 10 minutes. Expired rows are pruned. Approval moves the row into `agent_tokens` (revised in stage 274).
+  At most 100 live pairings are kept: a new start deletes the oldest ones to make room.
 - `agent_tokens(hash TEXT PRIMARY KEY, id TEXT UNIQUE NOT NULL, name TEXT NOT NULL, scopes TEXT NOT NULL, createdAt INTEGER NOT NULL, expiresAt INTEGER NOT NULL, lastUsedAt INTEGER)`.
   `hash` is the SHA-256 of the full token. Tokens live 30 days. Disconnect deletes the row; expired rows are pruned.
 - `files.source TEXT` and `texts.source TEXT`, added with `ALTER TABLE … ADD COLUMN` only when missing. Null means the owner's browser; otherwise the agent's name at creation time (a copy, not a foreign key).
@@ -40,8 +41,7 @@
 
 ### Secrets and codes
 
-- Token: `stgi_` + 43 base64url characters (32 random bytes). Shown to the CLI once, never stored in plain text.
-- Device secret: 43 base64url characters (32 random bytes), stored only as a hash.
+- Token: `stgi_` + 43 base64url characters (32 random bytes). Generated at pairing start and returned to the CLI once, in that response; never stored in plain text. It opens nothing until the owner approves.
 - User code: 8 characters from `BCDFGHJKLMNPQRSTVWXZ`, shown as `XXXX-XXXX`. Input is normalised by uppercasing and removing everything but those letters.
 
 ### Endpoints
@@ -50,13 +50,13 @@ All bodies are JSON with a small size limit; errors are `{error}` as elsewhere. 
 
 Public (no session; requests carrying a Storagi session cookie are rejected 400):
 
-- `POST /api/agent/pairings` `{name, scopes?}`. `name` is 1–60 characters after trimming, without control characters; `scopes` defaults to all four. Returns 201 `{userCode, deviceSecret, expiresAt, interval: 5}`. Returns 429 when 5 or more live pairings are pending.
-- `POST /api/agent/pairings/poll` `{deviceSecret}`. Returns 202 `{status: "pending"}` before approval. After approval it returns 200 `{token, agent: {id, name, scopes, expiresAt}}` once, creating the token and deleting the pairing in one transaction. Unknown or expired: 404.
+- `POST /api/agent/pairings` `{name, scopes?}`. `name` is 1–60 characters after trimming, without control characters; `scopes` defaults to all four. Returns 201 `{userCode, token, expiresAt, interval: 5}`. When 100 live pairings exist, the oldest are deleted to make room.
+- `POST /api/agent/pairings/poll` `{token}`. Returns 200 `{agent: {id, name, scopes, expiresAt}}` while a live agent has that token (repeat polls may return 200 again), 202 `{status: "pending"}` while a live pairing has it, and 404 otherwise. The token is never sent back.
 
 Owner session (cookie + CSRF + same Origin, as today):
 
 - `POST /api/agent/pairings/lookup` `{userCode}` returns 200 `{name, scopes, expiresAt}`, or 404.
-- `POST /api/agent/pairings/approve` `{userCode}` returns 200 `{name, scopes}`, or 404. Returns 409 when 20 agents are already connected.
+- `POST /api/agent/pairings/approve` `{userCode}` returns 200 `{name, scopes}`, or 404. In one immediate transaction it checks the cap (409 when 20 live agents are already connected), creates the agent's `agent_tokens` row from the pairing's hash, name and scopes (30 days from approval) and deletes the pairing, so the agent is listed at once.
 - `GET /api/agents` returns `{agents: [{id, name, scopes, createdAt, expiresAt, lastUsedAt}]}`, newest first, ISO timestamps, live tokens only.
 - `DELETE /api/agents/:id` returns 204, or 404.
 

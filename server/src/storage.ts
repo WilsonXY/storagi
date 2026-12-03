@@ -63,7 +63,7 @@ export class Storage {
    INSERT OR IGNORE INTO settings VALUES ('retentionDays',30);
    CREATE TABLE IF NOT EXISTS flow_replays (hash TEXT PRIMARY KEY,expiresAt INTEGER NOT NULL);
    CREATE TABLE IF NOT EXISTS texts (id TEXT PRIMARY KEY,text TEXT NOT NULL,createdAt INTEGER NOT NULL,expiresAt INTEGER NOT NULL);
-   CREATE TABLE IF NOT EXISTS agent_pairings (deviceHash TEXT PRIMARY KEY,userCode TEXT UNIQUE NOT NULL,name TEXT NOT NULL,scopes TEXT NOT NULL,createdAt INTEGER NOT NULL,expiresAt INTEGER NOT NULL,approvedAt INTEGER);
+   CREATE TABLE IF NOT EXISTS agent_pairings (hash TEXT PRIMARY KEY,userCode TEXT UNIQUE NOT NULL,name TEXT NOT NULL,scopes TEXT NOT NULL,createdAt INTEGER NOT NULL,expiresAt INTEGER NOT NULL);
    CREATE TABLE IF NOT EXISTS agent_tokens (hash TEXT PRIMARY KEY,id TEXT UNIQUE NOT NULL,name TEXT NOT NULL,scopes TEXT NOT NULL,createdAt INTEGER NOT NULL,expiresAt INTEGER NOT NULL,lastUsedAt INTEGER);
    DROP TABLE IF EXISTS flows;`);
     // Null source means the owner's browser; otherwise the creating agent's name.

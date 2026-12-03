@@ -3,11 +3,14 @@ import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { createHash, randomBytes } from 'node:crypto';
 import {
+  lstat,
   mkdir,
   mkdtemp,
+  readdir,
   readFile,
   rm,
   stat,
+  symlink,
   writeFile,
 } from 'node:fs/promises';
 import { hostname, tmpdir } from 'node:os';
@@ -130,8 +133,9 @@ test('login pairs end to end and stores a private config', async () => {
     ),
   );
   assert.match(prompt, /expires/i);
-  // Still pending: the CLI keeps polling until the owner approves.
+  // Still pending: the CLI keeps polling and saves nothing until the owner approves.
   await new Promise((r) => setTimeout(r, 100));
+  await assert.rejects(stat(file), { code: 'ENOENT' });
   const lookup = await ownerPost('/api/agent/pairings/lookup', { userCode });
   assert.equal(lookup.status, 200);
   assert.equal((await lookup.json()).name, `${hostname()} agent`);
@@ -151,6 +155,8 @@ test('login pairs end to end and stores a private config', async () => {
     assert.equal((await stat(file)).mode & 0o777, 0o600);
     assert.equal((await stat(path.dirname(file))).mode & 0o777, 0o700);
   }
+  // Written through a temporary file that is renamed into place.
+  assert.deepEqual(await readdir(path.dirname(file)), ['config.json']);
 
   const status = await run(['status'], { env });
   assert.equal(status.code, 0, status.stderr);
@@ -183,6 +189,28 @@ test('login pairs end to end and stores a private config', async () => {
   await assert.rejects(stat(file), { code: 'ENOENT' });
   assert.equal((await run(['status'], { env })).code, 3);
 });
+
+test(
+  'login replaces a symlinked config instead of writing through it',
+  {
+    skip: process.platform === 'win32',
+  },
+  async () => {
+    const { env, file } = await home();
+    const elsewhere = path.join(dir, 'elsewhere.json');
+    await writeFile(elsewhere, '{}', { mode: 0o644 });
+    await mkdir(path.dirname(file), { recursive: true });
+    await symlink(elsewhere, file);
+    await login(env);
+    assert.equal(await readFile(elsewhere, 'utf8'), '{}');
+    assert.equal((await stat(elsewhere)).mode & 0o777, 0o644);
+    const info = await lstat(file);
+    assert.ok(info.isFile());
+    assert.equal(info.mode & 0o777, 0o600);
+    await tokenAt(file);
+    assert.deepEqual(await readdir(path.dirname(file)), ['config.json']);
+  },
+);
 
 test('login exits 1 when the code expires', async () => {
   const { env, file } = await home();
@@ -351,17 +379,32 @@ test('pull sanitizes server-provided names', async () => {
   const dotdot = await upload(f, Buffer.from('dots'), '..');
   const odd = await upload(f, Buffer.from('odd'), 'a:b*c?.txt');
   const device = await upload(f, Buffer.from('device'), 'CON.txt');
+  const dotfile = await upload(f, Buffer.from('dotfile'), '.envrc');
+  const dots = await upload(f, Buffer.from('npm'), '..npmrc');
+  const c1 = await upload(f, Buffer.from('c1'), 'a\u0085b\u009bc.txt');
   const into = path.join(dir, 'sanitize');
   await mkdir(into);
   for (const [id, name, body] of [
     [dotdot, 'download', 'dots'],
     [odd, 'a_b_c_.txt', 'odd'],
     [device, '_CON.txt', 'device'],
+    [dotfile, '_envrc', 'dotfile'],
+    [dots, '_npmrc', 'npm'],
+    [c1, 'a_b_c.txt', 'c1'],
   ]) {
     const result = await run(['pull', id, '--json'], { env, cwd: into });
     assert.equal(result.code, 0, result.stderr);
     assert.equal(JSON.parse(result.stdout).path, path.join(into, name));
     assert.equal(await readFile(path.join(into, name), 'utf8'), body);
+  }
+  assert.ok((await readdir(into)).every((name) => !name.startsWith('.')));
+  // The printed target is cleaned of terminal control characters.
+  if (process.platform !== 'win32') {
+    const target = path.join(into, 'esc\x1b[31mred\x9b.txt');
+    const printed = await run(['pull', odd, '-o', target], { env });
+    assert.equal(printed.code, 0, printed.stderr);
+    assert.equal(await readFile(target, 'utf8'), 'odd');
+    assert.equal(printed.stdout, path.join(into, 'esc[31mred.txt') + '\n');
   }
 });
 
