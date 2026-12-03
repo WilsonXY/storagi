@@ -28,6 +28,7 @@ jobs:
             package-lock.json
             server/package-lock.json
             web/package-lock.json
+            cli/package-lock.json
       - run: npm run setup
       - run: npm run format:check
       - name: Install verified Gitleaks 8.30.1 (official Linux x64 binary)

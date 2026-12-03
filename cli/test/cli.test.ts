@@ -1,0 +1,458 @@
+import { after, before, test } from 'node:test';
+import assert from 'node:assert/strict';
+import { spawn } from 'node:child_process';
+import { createHash, randomBytes } from 'node:crypto';
+import {
+  mkdir,
+  mkdtemp,
+  readFile,
+  rm,
+  stat,
+  writeFile,
+} from 'node:fs/promises';
+import { hostname, tmpdir } from 'node:os';
+import path from 'node:path';
+import { fixture } from '../../server/test/fixtures.js';
+import { upload } from '../../server/test/uploads.js';
+
+type F = Awaited<ReturnType<typeof fixture>>;
+type Result = { code: number | null; stdout: string; stderr: string };
+
+const repo = path.resolve(import.meta.dirname, '../..');
+const tsx = path.join(repo, 'server/node_modules/.bin/tsx');
+const entry = path.join(repo, 'cli/src/storagi.ts');
+const UUID = /^[a-f0-9-]{36}$/;
+const outputs: string[] = [];
+const tokens = new Set<string>();
+
+let f: F;
+let dir: string;
+before(async () => {
+  f = await fixture(64 * 1024 ** 2);
+  dir = await mkdtemp(path.join(tmpdir(), 'storagi-cli-'));
+});
+after(async () => {
+  await f.close();
+  await rm(dir, { recursive: true, force: true });
+});
+
+let homes = 0;
+// A fresh config home per scenario; returns the env for the CLI and the config path.
+async function home() {
+  const config = path.join(dir, 'home-' + ++homes);
+  await mkdir(config);
+  return {
+    env: { XDG_CONFIG_HOME: config, APPDATA: config },
+    file: path.join(config, 'storagi', 'config.json'),
+  };
+}
+
+function cli(
+  args: string[],
+  options: { env?: Record<string, string>; input?: string; cwd?: string } = {},
+) {
+  const env: Record<string, string | undefined> = {
+    ...process.env,
+    STORAGI_URL: undefined,
+    STORAGI_TOKEN: undefined,
+    STORAGI_TEST_POLL_MS: '20',
+    ...options.env,
+  };
+  const child = spawn(tsx, [entry, ...args], {
+    cwd: options.cwd ?? dir,
+    env: env as NodeJS.ProcessEnv,
+  });
+  let stdout = '';
+  let stderr = '';
+  child.stdout.setEncoding('utf8').on('data', (d: string) => (stdout += d));
+  child.stderr.setEncoding('utf8').on('data', (d: string) => (stderr += d));
+  child.stdin.end(options.input ?? '');
+  const done = new Promise<Result>((resolve) =>
+    child.on('close', (code) => {
+      outputs.push(stdout, stderr);
+      resolve({ code, stdout, stderr });
+    }),
+  );
+  return { done, stderr: () => stderr };
+}
+const run = (args: string[], options?: Parameters<typeof cli>[1]) =>
+  cli(args, options).done;
+
+const ownerPost = (url: string, body: unknown) =>
+  f.request(url, {
+    method: 'POST',
+    headers: { ...f.headers, 'content-type': 'application/json' },
+    body: JSON.stringify(body),
+  });
+
+async function codeFrom(child: ReturnType<typeof cli>) {
+  for (;;) {
+    const match = /enter ([A-Z]{4}-[A-Z]{4})/.exec(child.stderr());
+    if (match) return match[1];
+    const settled = await Promise.race([
+      child.done,
+      new Promise((r) => setTimeout(r, 20)),
+    ]);
+    if (settled) assert.fail('login exited early: ' + JSON.stringify(settled));
+  }
+}
+
+// Logs in through the real pairing flow, approving as the owner.
+async function login(env: Record<string, string>, extra: string[] = []) {
+  const child = cli(['login', '--url', f.config.origin, ...extra], { env });
+  const userCode = await codeFrom(child);
+  const approved = await ownerPost('/api/agent/pairings/approve', {
+    userCode,
+  });
+  assert.equal(approved.status, 200);
+  const result = await child.done;
+  assert.equal(result.code, 0, result.stderr);
+  return result;
+}
+async function tokenAt(file: string) {
+  const config = JSON.parse(await readFile(file, 'utf8'));
+  tokens.add(config.token);
+  return config as { url: string; token: string };
+}
+const agents = async () =>
+  (await (await f.request('/api/agents', { headers: f.headers })).json())
+    .agents as { id: string; name: string }[];
+
+test('login pairs end to end and stores a private config', async () => {
+  const { env, file } = await home();
+  const child = cli(['login', '--url', f.config.origin + '/'], { env });
+  const userCode = await codeFrom(child);
+  const prompt = child.stderr();
+  assert.match(
+    prompt,
+    new RegExp(
+      `Open ${f.config.origin.replace(/\./g, '\\.')} → Settings → Agents → Connect an agent, and enter ${userCode}`,
+    ),
+  );
+  assert.match(prompt, /expires/i);
+  // Still pending: the CLI keeps polling until the owner approves.
+  await new Promise((r) => setTimeout(r, 100));
+  const lookup = await ownerPost('/api/agent/pairings/lookup', { userCode });
+  assert.equal(lookup.status, 200);
+  assert.equal((await lookup.json()).name, `${hostname()} agent`);
+  assert.equal(
+    (await ownerPost('/api/agent/pairings/approve', { userCode })).status,
+    200,
+  );
+  const result = await child.done;
+  assert.equal(result.code, 0, result.stderr);
+  assert.match(result.stdout, /Connected/);
+
+  const config = await tokenAt(file);
+  assert.deepEqual(Object.keys(config).sort(), ['token', 'url']);
+  assert.equal(config.url, f.config.origin);
+  assert.match(config.token, /^stgi_/);
+  if (process.platform !== 'win32') {
+    assert.equal((await stat(file)).mode & 0o777, 0o600);
+    assert.equal((await stat(path.dirname(file))).mode & 0o777, 0o700);
+  }
+
+  const status = await run(['status'], { env });
+  assert.equal(status.code, 0, status.stderr);
+  assert.match(status.stdout, new RegExp('Connected to ' + f.config.origin));
+  const json = await run(['status', '--json'], { env });
+  assert.deepEqual(JSON.parse(json.stdout), {
+    url: f.config.origin,
+    connected: true,
+  });
+
+  // A named login with --json reports the agent but never the token.
+  const { env: env2, file: file2 } = await home();
+  const named = await login(env2, ['--name', 'Robot', '--json']);
+  const body = JSON.parse(named.stdout);
+  assert.deepEqual(Object.keys(body).sort(), ['agent', 'url']);
+  assert.equal(body.url, f.config.origin);
+  assert.match(body.agent.id, UUID);
+  assert.equal(body.agent.name, 'Robot');
+  assert.deepEqual(body.agent.scopes, [
+    'files:read',
+    'files:write',
+    'text:read',
+    'text:write',
+  ]);
+  await tokenAt(file2);
+
+  const out = await run(['logout'], { env });
+  assert.equal(out.code, 0, out.stderr);
+  assert.match(out.stderr, /Settings/);
+  await assert.rejects(stat(file), { code: 'ENOENT' });
+  assert.equal((await run(['status'], { env })).code, 3);
+});
+
+test('login exits 1 when the code expires', async () => {
+  const { env, file } = await home();
+  const now = f.now();
+  const child = cli(['login', '--url', f.config.origin], { env });
+  await codeFrom(child);
+  f.setNow(now + 11 * 60000);
+  try {
+    const result = await child.done;
+    assert.equal(result.code, 1);
+    assert.match(result.stderr, /expired/i);
+    await assert.rejects(stat(file), { code: 'ENOENT' });
+  } finally {
+    f.setNow(now);
+  }
+});
+
+test('usage errors exit 2 and help exits 0', async () => {
+  const { env } = await home();
+  for (const args of [
+    [],
+    ['bogus'],
+    ['constructor'],
+    ['ls', '--nope'],
+    ['ls', 'extra'],
+    ['login'],
+    ['login', '--url', 'not a url'],
+    ['login', '--url', 'http://example.com'],
+    ['pull'],
+    ['pull', 'not-an-id'],
+    ['push'],
+    ['text'],
+    ['text', 'bogus'],
+    ['text', 'send'],
+    ['logout', '--force'],
+  ]) {
+    const result = await run(args, { env });
+    assert.equal(result.code, 2, args.join(' ') + ': ' + result.stderr);
+    assert.equal(result.stdout, '');
+    assert.match(result.stderr, /storagi/);
+  }
+  const help = await run(['--help']);
+  assert.equal(help.code, 0);
+  for (const command of ['login', 'push', 'pull', 'text send', '--json'])
+    assert.ok(help.stdout.includes(command), command);
+});
+
+test('commands without a connection exit 3', async () => {
+  const { env } = await home();
+  for (const args of [['ls'], ['status'], ['text', 'ls'], ['push', entry]]) {
+    const result = await run(args, { env });
+    assert.equal(result.code, 3, args.join(' ') + ': ' + result.stderr);
+    assert.match(result.stderr, /storagi login/);
+  }
+});
+
+test('push, ls and pull files, refusing to overwrite', async () => {
+  const { env, file } = await home();
+  await login(env, ['--name', 'Pusher']);
+  await tokenAt(file);
+  const big = randomBytes(10 * 1024 ** 2 + 123);
+  const bigPath = path.join(dir, 'big.bin');
+  const smallPath = path.join(dir, 'note one.txt');
+  await writeFile(bigPath, big);
+  await writeFile(smallPath, 'hello shelf\n');
+
+  const pushed = await run(['push', bigPath, smallPath, '--json'], { env });
+  assert.equal(pushed.code, 0, pushed.stderr);
+  const { files } = JSON.parse(pushed.stdout);
+  assert.equal(files.length, 2);
+  assert.deepEqual(
+    files.map((x: { name: string; size: number }) => [x.name, x.size]),
+    [
+      ['big.bin', big.length],
+      ['note one.txt', 12],
+    ],
+  );
+  for (const x of files) assert.match(x.id, UUID);
+  const human = await run(['push', smallPath], { env });
+  assert.equal(human.code, 0, human.stderr);
+  const humanId = human.stdout.trim().split(/\s+/)[0];
+  assert.match(humanId, UUID);
+
+  const listed = await run(['ls', '--json'], { env });
+  assert.equal(listed.code, 0, listed.stderr);
+  const all = JSON.parse(listed.stdout).files;
+  assert.deepEqual(Object.keys(all[0]).sort(), [
+    'expiresAt',
+    'id',
+    'name',
+    'size',
+    'source',
+    'uploadedAt',
+  ]);
+  assert.ok(all.every((x: { source: string }) => x.source === 'Pusher'));
+  assert.deepEqual(
+    all.map((x: { id: string }) => x.id).sort(),
+    [files[0].id, files[1].id, humanId].sort(),
+  );
+  const query = await run(['ls', '--query', 'BIG', '--json'], { env });
+  assert.deepEqual(
+    JSON.parse(query.stdout).files.map((x: { id: string }) => x.id),
+    [files[0].id],
+  );
+  const table = await run(['ls'], { env });
+  assert.equal(table.code, 0);
+  const line = table.stdout.split('\n').find((l) => l.includes(files[0].id))!;
+  assert.ok(line.includes('big.bin'));
+  assert.match(line, /MB/);
+  assert.match(line, /\d{4}-\d{2}-\d{2}/);
+
+  // pull into the current directory, then refuse to overwrite.
+  const into = path.join(dir, 'pulls');
+  await mkdir(into);
+  const pulled = await run(['pull', files[0].id, '--json'], { env, cwd: into });
+  assert.equal(pulled.code, 0, pulled.stderr);
+  assert.deepEqual(JSON.parse(pulled.stdout), {
+    id: files[0].id,
+    path: path.join(into, 'big.bin'),
+    size: big.length,
+  });
+  const sha = (b: Buffer) => createHash('sha256').update(b).digest('hex');
+  assert.equal(sha(await readFile(path.join(into, 'big.bin'))), sha(big));
+  await writeFile(path.join(into, 'note one.txt'), 'mine');
+  const refused = await run(['pull', files[1].id], { env, cwd: into });
+  assert.equal(refused.code, 1);
+  assert.match(refused.stderr, /exists/);
+  assert.equal(await readFile(path.join(into, 'note one.txt'), 'utf8'), 'mine');
+  const forced = await run(['pull', files[1].id, '--force'], {
+    env,
+    cwd: into,
+  });
+  assert.equal(forced.code, 0, forced.stderr);
+  assert.equal(
+    await readFile(path.join(into, 'note one.txt'), 'utf8'),
+    'hello shelf\n',
+  );
+  // -o names a file or a directory.
+  const named = path.join(dir, 'renamed.txt');
+  assert.equal(
+    (await run(['pull', files[1].id, '-o', named], { env })).code,
+    0,
+  );
+  assert.equal(await readFile(named, 'utf8'), 'hello shelf\n');
+  assert.equal(
+    (await run(['pull', files[1].id, '-o', named], { env })).code,
+    1,
+  );
+  const sub = path.join(dir, 'sub');
+  await mkdir(sub);
+  const toDir = await run(['pull', files[1].id, '-o', sub], { env });
+  assert.equal(toDir.code, 0, toDir.stderr);
+  assert.equal(
+    await readFile(path.join(sub, 'note one.txt'), 'utf8'),
+    'hello shelf\n',
+  );
+  const missing = await run(['pull', '00000000-0000-4000-8000-000000000000'], {
+    env,
+  });
+  assert.equal(missing.code, 1);
+});
+
+test('pull sanitizes server-provided names', async () => {
+  const { env } = await home();
+  await login(env);
+  const dotdot = await upload(f, Buffer.from('dots'), '..');
+  const odd = await upload(f, Buffer.from('odd'), 'a:b*c?.txt');
+  const device = await upload(f, Buffer.from('device'), 'CON.txt');
+  const into = path.join(dir, 'sanitize');
+  await mkdir(into);
+  for (const [id, name, body] of [
+    [dotdot, 'download', 'dots'],
+    [odd, 'a_b_c_.txt', 'odd'],
+    [device, '_CON.txt', 'device'],
+  ]) {
+    const result = await run(['pull', id, '--json'], { env, cwd: into });
+    assert.equal(result.code, 0, result.stderr);
+    assert.equal(JSON.parse(result.stdout).path, path.join(into, name));
+    assert.equal(await readFile(path.join(into, name), 'utf8'), body);
+  }
+});
+
+test('text send and ls, including stdin', async () => {
+  const { env } = await home();
+  await login(env, ['--name', 'Texter']);
+  const sent = await run(['text', 'send', 'hello', 'there', '--json'], {
+    env,
+  });
+  assert.equal(sent.code, 0, sent.stderr);
+  const item = JSON.parse(sent.stdout);
+  assert.deepEqual(Object.keys(item).sort(), [
+    'createdAt',
+    'expiresAt',
+    'id',
+    'source',
+    'text',
+  ]);
+  assert.equal(item.text, 'hello there');
+  assert.equal(item.source, 'Texter');
+  const piped = await run(['text', 'send', '-'], {
+    env,
+    input: 'line one\nline two\n',
+  });
+  assert.equal(piped.code, 0, piped.stderr);
+  assert.match(piped.stdout.trim(), UUID);
+
+  const listed = await run(['text', 'ls', '--json'], { env });
+  assert.equal(listed.code, 0, listed.stderr);
+  const texts = JSON.parse(listed.stdout).texts as { text: string }[];
+  assert.deepEqual(
+    texts.slice(0, 2).map((t) => t.text),
+    ['line one\nline two\n', 'hello there'],
+  );
+  const human = await run(['text', 'ls'], { env });
+  assert.equal(human.code, 0);
+  assert.ok(human.stdout.includes('line one\nline two'));
+  assert.ok(human.stdout.includes(item.id));
+});
+
+test('STORAGI_URL and STORAGI_TOKEN override the config file', async () => {
+  const { env, file } = await home();
+  await login(env);
+  const { url, token } = await tokenAt(file);
+  const { env: empty } = await home();
+  const listed = await run(['ls', '--json'], {
+    env: { ...empty, STORAGI_URL: url, STORAGI_TOKEN: token },
+  });
+  assert.equal(listed.code, 0, listed.stderr);
+  assert.ok(Array.isArray(JSON.parse(listed.stdout).files));
+  // The environment token wins over a stale one in the file.
+  await writeFile(
+    file,
+    JSON.stringify({ url, token: 'stgi_' + 'A'.repeat(43) }),
+  );
+  assert.equal((await run(['ls'], { env })).code, 3);
+  assert.equal(
+    (await run(['ls'], { env: { ...env, STORAGI_TOKEN: token } })).code,
+    0,
+  );
+});
+
+test('a disconnected agent exits 3', async () => {
+  const { env, file } = await home();
+  await login(env, ['--name', 'Doomed']);
+  await tokenAt(file);
+  assert.equal((await run(['ls'], { env })).code, 0);
+  const agent = (await agents()).find((a) => a.name === 'Doomed')!;
+  const removed = await f.request('/api/agents/' + agent.id, {
+    method: 'DELETE',
+    headers: f.headers,
+  });
+  assert.equal(removed.status, 204);
+  for (const args of [
+    ['ls'],
+    ['status'],
+    ['text', 'ls'],
+    ['text', 'send', 'x'],
+    ['push', entry],
+    ['pull', '00000000-0000-4000-8000-000000000000'],
+  ]) {
+    const result = await run(args, { env });
+    assert.equal(result.code, 3, args.join(' ') + ': ' + result.stderr);
+    assert.match(result.stderr, /storagi login/);
+  }
+});
+
+test('no output ever contains a token or device secret', () => {
+  assert.ok(tokens.size >= 4);
+  const all = outputs.join('\n');
+  for (const token of tokens) assert.ok(!all.includes(token));
+  assert.doesNotMatch(all, /stgi_/);
+  assert.doesNotMatch(all, /[A-Za-z0-9_-]{43}/);
+});
