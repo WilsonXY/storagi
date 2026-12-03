@@ -1,6 +1,6 @@
 # 273: Agent access CLI
 
-- Status: completed (uncommitted; the coordinator commits)
+- Status: completed
 - Started / last updated / completed: 2026-12-04 03:06 / 2026-12-04 03:17 / 2026-12-04 03:17 (Asia/Kuala_Lumpur)
 - Coordinator thread: T3 thread `6384d821-0c9e-4e30-b5f2-e3076c8a5794`
 - Agent/task/thread identifiers: delegated CLI agent, Claude Code subagent `agent-a07aeb29f9bfbce17` under session `b46c3cf2-08d1-422f-833f-523a1942360a`

@@ -1,6 +1,6 @@
 # 272: Agent access Settings card
 
-- Status: completed (uncommitted; the coordinator commits)
+- Status: completed
 - Started / last updated / completed: 2026-12-04 / 2026-12-04 / 2026-12-04 (Asia/Kuala_Lumpur)
 - Coordinator thread: T3 thread `6384d821-0c9e-4e30-b5f2-e3076c8a5794`
 - Agent/task/thread identifiers: delegated web agent, Claude Code subagent `a547a3d1cf181f135`
