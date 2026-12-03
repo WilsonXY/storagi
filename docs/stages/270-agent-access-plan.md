@@ -51,7 +51,7 @@ All bodies are JSON with a small size limit; errors are `{error}` as elsewhere. 
 Public (no session; requests carrying a Storagi session cookie are rejected 400):
 
 - `POST /api/agent/pairings` `{name, scopes?}`. `name` is 1–60 characters after trimming, without control characters; `scopes` defaults to all four. Returns 201 `{userCode, token, expiresAt, interval: 5}`. When 100 live pairings exist, the oldest are deleted to make room.
-- `POST /api/agent/pairings/poll` `{token}`. Returns 200 `{agent: {id, name, scopes, expiresAt}}` while a live agent has that token (repeat polls may return 200 again), 202 `{status: "pending"}` while a live pairing has it, and 404 otherwise. The token is never sent back.
+- `POST /api/agent/pairings/poll` `{token}`. Returns 200 `{agent: {id, name, scopes, expiresAt}}` while a live agent created in the last 10 minutes has that token (repeat polls may return 200 again during that time), 202 `{status: "pending"}` while a live pairing has it, and 404 otherwise. The token is never sent back.
 
 Owner session (cookie + CSRF + same Origin, as today):
 

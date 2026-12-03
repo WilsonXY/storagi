@@ -187,6 +187,14 @@ test('approve creates the agent at once for the token issued at start', async ()
       (await agents(f))[0].lastUsedAt,
       new Date(now + 1000).toISOString(),
     );
+    // After one pairing lifetime, poll no longer confirms the token; the token still works.
+    f.setNow(now + 1000 + 10 * 60000 + 1);
+    assert.equal((await poll()).status, 404);
+    assert.equal(
+      (await f.request('/api/files', { headers: bearer(started.token) }))
+        .status,
+      200,
+    );
 
     const disconnect = () =>
       f.request('/api/agents/' + listed.id, {

@@ -12,11 +12,11 @@
 
 All fixes were decided by the coordinator. Details chosen here:
 
-- `poll` for an approved agent returns its live `agent_tokens` row (`id`, `name`, `scopes`, `expiresAt`) on every poll; it does not update `lastUsedAt`, because polling is not bearer use. A disconnected or expired agent's token gets 404 from poll, like an unknown one.
+- `poll` for an approved agent returns its live `agent_tokens` row (`id`, `name`, `scopes`, `expiresAt`) while the agent is younger than one pairing lifetime (10 minutes), then 404, so poll is not a lasting unrecorded token check; it does not update `lastUsedAt`, because polling is not bearer use. A disconnected or expired agent's token gets 404 from poll, like an unknown one.
 - Lookup and approve match any live pairing by code. Approval deletes the pairing, so a second approve or lookup of the same code is 404.
 - The cap of 100 counts every live pairing after pruning expired ones. When it is reached, the oldest by `createdAt` (then `rowid`) are deleted, enough to leave room for exactly one new row.
 - `agent_pairings` was changed in its `CREATE TABLE` with no migration, as instructed. A development database created by the stage 271 build keeps its old `agent_pairings` table, and pairing fails there until that table is dropped. The schema was never deployed.
-- CLI: a network error while polling still retries. With the local expiry check gone, only a server answer (200 or 404) ends the wait, so a server that stays unreachable keeps `login` waiting until it is interrupted. This follows the instruction to let the server's 404 end the wait.
+- CLI: a network error while polling still retries. With the local expiry check gone, only a server answer (200 or 404) ends the wait, so the coordinator added a local 15-minute limit measured with `performance.now()` (independent of the machine clock); hitting it prints a message covering both an unapproved code and an unreachable server. A failed config save after approval says so and tells the owner to disconnect that agent in Settings, because the agent is already live.
 - CLI config: the temp file is `config.json.<12 hex>.tmp` beside the config, created with `{flag: 'wx', mode: 0o600}`, then renamed over `config.json`. It is removed if the write or rename fails. `rename` replaces a symlink at `config.json` instead of following it, which the new test checks.
 - `safeName` turns a run of leading dots into a single `_` (`.envrc` → `_envrc`, `..npmrc` → `_npmrc`). It still strips trailing dots and spaces first, so `..` becomes `download` as before. The dead `.`/`..` comparisons were removed.
 - `--json` output from `pull` is unchanged, because JSON already escapes control characters. Only the human-readable path goes through `clean()`.

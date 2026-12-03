@@ -217,10 +217,24 @@ async function login(values: { url?: string; name?: string }, asJSON: boolean) {
         JSON.stringify({ url, token: started.token }, null, 2) + '\n',
         { flag: 'wx', mode: 0o600 },
       );
-      await rename(temp, file);
+      // Windows antivirus or indexing can hold the file for a moment; retry briefly.
+      for (let attempt = 1; ; attempt++)
+        try {
+          await rename(temp, file);
+          break;
+        } catch (error) {
+          const code = (error as NodeJS.ErrnoException).code;
+          if (attempt >= 5 || !['EPERM', 'EBUSY', 'EACCES'].includes(code!))
+            throw error;
+          await new Promise((r) => setTimeout(r, 100 * attempt));
+        }
     } catch (error) {
-      await rm(temp, { force: true });
-      throw error;
+      await rm(temp, { force: true }).catch(() => {});
+      throw new Exit(
+        1,
+        `Approved, but the token couldn't be saved (${(error as Error).message}). ` +
+          `Disconnect "${clean(agent.name)}" in Settings → Agents, then run storagi login again.`,
+      );
     }
     if (asJSON) out(JSON.stringify({ url, agent }));
     else out(`Connected to ${url} as ${clean(agent.name)}.`);
@@ -228,7 +242,7 @@ async function login(values: { url?: string; name?: string }, asJSON: boolean) {
   }
   throw new Exit(
     1,
-    'The code expired before it was approved. Run storagi login again.',
+    'Stopped waiting: the code expired before it was approved, or the server could not be reached. Run storagi login again.',
   );
 }
 

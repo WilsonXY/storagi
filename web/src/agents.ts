@@ -120,6 +120,7 @@ export function createAgents(root: HTMLElement, request: Request) {
     }
   });
   listen(input, 'input', () => {
+    clearSaved(); // a new code right after Approve must not be collapsed away
     say();
     render();
   });

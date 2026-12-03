@@ -248,6 +248,12 @@ test('the collapse after Approve keeps a later status and leaves moved focus alo
   vi.advanceTimersByTime(900);
   expect($('#agent-pair').hidden).toBe(true);
   expect(document.activeElement).toBe(off);
+  // A second code typed during the flash is not collapsed away.
+  await approve();
+  type('CDFG-HJKL');
+  vi.advanceTimersByTime(900);
+  expect($('#agent-pair').hidden).toBe(false);
+  expect($<HTMLInputElement>('#agent-code').value).toBe('CDFG-HJKL');
 });
 
 test('Cancel and Escape close the confirm box without approving', async () => {

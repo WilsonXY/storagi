@@ -98,7 +98,7 @@ export class Agents {
       })
       .immediate();
   }
-  // The agent once approved, undefined while pending; 404 when neither exists.
+  // The agent once approved (for one pairing lifetime), undefined while pending; 404 otherwise.
   poll(body: unknown) {
     const token = field(body, 'token');
     if (typeof token !== 'string') throw new HttpError(400, 'token required');
@@ -106,9 +106,10 @@ export class Agents {
       now = this.storage.now(),
       agent = this.db
         .prepare(
-          'SELECT id,name,scopes,expiresAt FROM agent_tokens WHERE hash=? AND expiresAt>?',
+          'SELECT id,name,scopes,expiresAt FROM agent_tokens WHERE hash=? AND expiresAt>? AND createdAt>?',
         )
-        .get(digest, now) as
+        // Only while pairing: afterwards poll must not become an unrecorded "is this token live?" check.
+        .get(digest, now, now - PAIRING_LIFETIME) as
         | { id: string; name: string; scopes: string; expiresAt: number }
         | undefined;
     if (agent)
