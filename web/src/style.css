@@ -825,6 +825,45 @@ dialog.paste-confirm::backdrop {
   margin-top: 18px;
   gap: 8px;
 }
+/* What an agent asks for, as a scannable table instead of a sentence. */
+.agent-perms {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  gap: 8px 16px;
+  margin: 14px 0 0;
+  padding: 12px 14px;
+  border-radius: var(--radius-card);
+  box-shadow: inset 0 0 0 1px var(--border);
+  font-size: 13.5px;
+}
+.agent-perms dt {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-weight: 500;
+}
+.agent-perms dt .i {
+  width: 14px;
+  height: 14px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.8;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+.agent-perms .yes {
+  color: var(--positive);
+}
+.agent-perms .no {
+  color: var(--negative);
+}
+.agent-perms dd {
+  margin: 0;
+  color: var(--text);
+}
+.agent-perms .no + dd {
+  color: var(--muted);
+}
 .set-text p {
   margin-top: 4px;
   font-size: 13px;
@@ -896,14 +935,13 @@ dialog.paste-confirm::backdrop {
 .agents-toggle[aria-expanded='true'] .i {
   transform: rotate(90deg);
 }
-/* the list hangs from the card's lower edge */
+/* the list continues the card: same width, one rounded shape */
 .agents-row.has-panel {
   border-bottom-left-radius: 0;
   border-bottom-right-radius: 0;
 }
 .agents-panel {
-  margin: 0 8px;
-  padding: 4px 16px;
+  padding: 4px 20px;
   border-radius: 0 0 var(--radius-card) var(--radius-card);
   background: var(--surface);
   /* no top edge: the card's lower border separates them */

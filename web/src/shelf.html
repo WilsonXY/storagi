@@ -682,10 +682,13 @@
   class="confirm-pop paste-confirm set-confirm"
   id="agent-confirm"
   aria-labelledby="agent-confirm-title"
-  aria-describedby="agent-confirm-note"
+  aria-describedby="agent-confirm-perms agent-confirm-note"
 >
   <p class="cp-title" id="agent-confirm-title"></p>
-  <p class="cp-note" id="agent-confirm-note"></p>
+  <dl class="agent-perms" id="agent-confirm-perms"></dl>
+  <p class="cp-note" id="agent-confirm-note">
+    You can disconnect it here at any time.
+  </p>
   <div class="cp-actions">
     <button type="button" class="btn btn-ghost" id="agent-cancel">
       Cancel

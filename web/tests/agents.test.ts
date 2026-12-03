@@ -170,11 +170,23 @@ test('lookup opens the confirm box; Approve flashes, collapses and refreshes the
   expect(dialog.open).toBe(true);
   expect(dialog.classList.contains('confirm-pop')).toBe(true);
   expect($('#agent-confirm-title').textContent).toBe(
-    '“desk Codex” wants to list, download and upload files, and read and send text.',
+    '“desk Codex” wants access',
   );
-  expect($('#agent-confirm-note').textContent).toContain(
-    "can't delete anything",
-  );
+  expect(
+    [
+      ...document.querySelectorAll(
+        '#agent-confirm-perms dt, #agent-confirm-perms dd',
+      ),
+    ].map((el) => el.textContent),
+  ).toEqual([
+    'Files',
+    'List, download, upload',
+    'Text',
+    'Read, send',
+    'Never',
+    'Delete, change settings',
+  ]);
+  expect($('#agent-confirm-note').textContent).toContain('disconnect');
   expect(document.activeElement?.id).toBe('agent-cancel');
   click('#agent-approve');
   await tick();
@@ -192,7 +204,7 @@ test('lookup opens the confirm box; Approve flashes, collapses and refreshes the
   );
   expect(rows).toEqual([
     'desk Codex · never used',
-    'laptop Claude · last used 2 min ago',
+    'laptop Claude · 2 min ago',
   ]);
   vi.advanceTimersByTime(900);
   expect(save.classList.contains('is-saved')).toBe(false);
@@ -305,9 +317,21 @@ test('agent names stay text and access reads in plain words', async () => {
   click('#agents-toggle');
   await tick();
   expect(document.querySelector('#agents-list img')).toBeNull();
-  expect(access(['files:read'])).toBe('list and download files');
-  expect(access('text:write')).toBe('send text');
-  expect(access('files:write text:read')).toBe('upload files, and read text');
+  const rows = (scopes: string[] | string) =>
+    access(scopes).map(({ label, what }) => `${label}: ${what}`);
+  expect(rows(['files:read'])).toEqual([
+    'Files: List, download',
+    'Never: Delete, change settings',
+  ]);
+  expect(rows('text:write')).toEqual([
+    'Text: Send',
+    'Never: Delete, change settings',
+  ]);
+  expect(rows('files:write text:read')).toEqual([
+    'Files: Upload',
+    'Text: Read',
+    'Never: Delete, change settings',
+  ]);
   expect(ago(0, 30_000)).toBe('just now');
   expect(ago(0, 3 * 3600_000)).toBe('3 hours ago');
   expect(ago(0, 86400_000)).toBe('1 day ago');

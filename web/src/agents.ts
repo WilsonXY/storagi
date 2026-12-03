@@ -12,22 +12,48 @@ export const normalizeCode = (value: string) =>
 // Plain words for the scopes an agent asks for.
 export function access(scopes: string[] | string) {
   const list = Array.isArray(scopes) ? scopes : scopes.split(' ');
-  const has = (scope: string) => list.includes(scope);
-  const files = has('files:read')
-    ? has('files:write')
-      ? 'list, download and upload files'
-      : 'list and download files'
-    : has('files:write')
-      ? 'upload files'
-      : '';
-  const text = has('text:read')
-    ? has('text:write')
-      ? 'read and send text'
-      : 'read text'
-    : has('text:write')
-      ? 'send text'
-      : '';
-  return [files, text].filter(Boolean).join(', and ');
+  const pick = (...pairs: [string, string][]) =>
+    pairs
+      .filter(([scope]) => list.includes(scope))
+      .map(([, word]) => word)
+      .join(', ');
+  return [
+    {
+      allowed: true,
+      label: 'Files',
+      what: pick(['files:read', 'List, download'], ['files:write', 'upload']),
+    },
+    {
+      allowed: true,
+      label: 'Text',
+      what: pick(['text:read', 'Read'], ['text:write', 'send']),
+    },
+    { allowed: false, label: 'Never', what: 'Delete, change settings' },
+  ]
+    .filter((row) => row.what)
+    .map((row) => ({
+      ...row,
+      what: row.what[0].toUpperCase() + row.what.slice(1),
+    }));
+}
+// One row per permission group: a tick or cross, the group, and its actions.
+function permissions(scopes: string[] | string) {
+  const svg = 'http://www.w3.org/2000/svg';
+  return access(scopes).flatMap(({ allowed, label, what }) => {
+    const icon = document.createElementNS(svg, 'svg'),
+      path = document.createElementNS(svg, 'path'),
+      dt = document.createElement('dt'),
+      dd = document.createElement('dd');
+    icon.setAttribute('class', 'i');
+    icon.setAttribute('viewBox', '0 0 16 16');
+    icon.setAttribute('aria-hidden', 'true');
+    path.setAttribute('d', allowed ? 'm3.5 8 3 3 6-6' : 'm4.5 4.5 7 7m0-7-7 7');
+    icon.append(path);
+    dt.className = allowed ? 'yes' : 'no';
+    dt.append(icon, label);
+    dd.textContent = what;
+    return [dt, dd];
+  });
 }
 function message(error: unknown, conflict = '') {
   const status = (error as { status?: number }).status;
@@ -116,10 +142,8 @@ export function createAgents(root: HTMLElement, request: Request) {
       ).json();
       if (!alive || form.hidden) return;
       code = userCode;
-      $('#agent-confirm-title').textContent =
-        `“${found.name}” wants to ${access(found.scopes)}.`;
-      $('#agent-confirm-note').textContent =
-        "It can't delete anything or change settings. You can disconnect it here at any time.";
+      $('#agent-confirm-title').textContent = `“${found.name}” wants access`;
+      $('#agent-confirm-perms').replaceChildren(...permissions(found.scopes));
       dialog.showModal();
       $('#agent-cancel').focus();
     } catch (error) {
@@ -174,7 +198,7 @@ export function createAgents(root: HTMLElement, request: Request) {
         name.textContent = agent.name;
         text.append(
           name,
-          ` · ${agent.lastUsedAt ? `last used ${ago(agent.lastUsedAt)}` : 'never used'}`,
+          ` · ${agent.lastUsedAt ? ago(agent.lastUsedAt) : 'never used'}`,
         );
         off.type = 'button';
         off.className = 'btn btn-outline btn-sm';
