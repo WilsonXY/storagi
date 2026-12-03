@@ -209,9 +209,9 @@ async function login(values: { url?: string; name?: string }, asJSON: boolean) {
     // an interrupted write cannot truncate the config, and a symlink there is replaced, not followed.
     const file = configPath(),
       temp = `${file}.${randomBytes(6).toString('hex')}.tmp`;
-    await mkdir(path.dirname(file), { recursive: true, mode: 0o700 });
-    await chmod(path.dirname(file), 0o700);
     try {
+      await mkdir(path.dirname(file), { recursive: true, mode: 0o700 });
+      await chmod(path.dirname(file), 0o700);
       await writeFile(
         temp,
         JSON.stringify({ url, token: started.token }, null, 2) + '\n',
@@ -242,7 +242,8 @@ async function login(values: { url?: string; name?: string }, asJSON: boolean) {
   }
   throw new Exit(
     1,
-    'Stopped waiting: the code expired before it was approved, or the server could not be reached. Run storagi login again.',
+    'Stopped waiting: the code expired before it was approved, or the server could not be reached. ' +
+      'If you did approve it, disconnect it in Settings → Agents. Run storagi login again.',
   );
 }
 

@@ -212,6 +212,30 @@ test(
   },
 );
 
+test('a save failure after approval names the agent to disconnect', async () => {
+  const { env, file } = await home();
+  // The config folder's path is taken by a file, so saving must fail after approval.
+  await writeFile(path.dirname(file), 'not a folder');
+  const child = cli(
+    ['login', '--url', f.config.origin, '--name', 'save fails'],
+    {
+      env,
+    },
+  );
+  const userCode = await codeFrom(child);
+  assert.equal(
+    (await ownerPost('/api/agent/pairings/approve', { userCode })).status,
+    200,
+  );
+  const result = await child.done;
+  assert.equal(result.code, 1);
+  assert.match(
+    result.stderr,
+    /Approved, but the token couldn't be saved.*Disconnect "save fails" in Settings → Agents/,
+  );
+  assert.ok(!result.stderr.includes('stgi_'));
+});
+
 test('login exits 1 when the code expires', async () => {
   const { env, file } = await home();
   const now = f.now();
