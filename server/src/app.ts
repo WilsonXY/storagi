@@ -11,7 +11,8 @@ import { timingSafeEqual } from 'node:crypto';
 import type * as oidc from 'openid-client';
 import type { Config } from './config.js';
 import { Storage, HttpError, type TextRow } from './storage.js';
-import { Auth, googleConfig } from './auth.js';
+import { Auth, googleConfig, type Session } from './auth.js';
+import { Agents, type Agent } from './agents.js';
 export type AppOptions = {
   oidc?: oidc.Configuration;
   now?: () => number;
@@ -42,11 +43,15 @@ function textJSON(row: TextRow) {
     expiresAt: new Date(row.expiresAt).toISOString(),
   };
 }
-function readTextBody(req: http.IncomingMessage): Promise<unknown> {
+// JSON escaping uses up to six bytes per text byte; the default allows the full text limit even then.
+function readJSON(
+  req: http.IncomingMessage,
+  limit = 512 * 1024,
+  what = 'text',
+): Promise<unknown> {
+  const What = what[0].toUpperCase() + what.slice(1);
   if (!/^application\/json(?:\s*;|$)/i.test(req.headers['content-type'] ?? ''))
-    throw new HttpError(415, 'Send text as application/json');
-  // JSON escaping uses up to six bytes per text byte; allow the full text limit even then.
-  const limit = 512 * 1024;
+    throw new HttpError(415, `Send ${what} as application/json`);
   return new Promise((resolve, reject) => {
     const chunks: Buffer[] = [];
     let length = 0;
@@ -61,11 +66,12 @@ function readTextBody(req: http.IncomingMessage): Promise<unknown> {
       req.resume();
       reject(error);
     };
-    const aborted = () => fail(new HttpError(400, 'Text request interrupted'));
+    const aborted = () =>
+      fail(new HttpError(400, `${What} request interrupted`));
     const data = (chunk: Buffer) => {
       length += chunk.length;
       if (length > limit)
-        return fail(new HttpError(413, 'Text request is too large'));
+        return fail(new HttpError(413, `${What} request is too large`));
       chunks.push(chunk);
     };
     const end = () => {
@@ -79,7 +85,7 @@ function readTextBody(req: http.IncomingMessage): Promise<unknown> {
           ),
         );
       } catch {
-        reject(new HttpError(400, 'Invalid text JSON'));
+        reject(new HttpError(400, `Invalid ${what} JSON`));
       }
     };
     req.on('data', data);
@@ -174,6 +180,26 @@ function preview(
     });
   });
 }
+// The scope an agent token needs for a route; undefined means agents may never use it.
+function agentScope(method: string, pathname: string) {
+  if (method === 'GET' && pathname === '/api/files') return 'files:read';
+  if (
+    method === 'GET' &&
+    /^\/api\/files\/[a-f0-9-]{36}\/download$/.test(pathname)
+  )
+    return 'files:read';
+  if (
+    ['POST', 'PATCH', 'HEAD', 'OPTIONS'].includes(method) &&
+    /^\/api\/uploads(?:\/[a-f0-9-]{36})?$/.test(pathname)
+  )
+    return 'files:write';
+  if (pathname === '/api/texts')
+    return method === 'GET'
+      ? 'text:read'
+      : method === 'POST'
+        ? 'text:write'
+        : undefined;
+}
 function equal(a: string, b: string) {
   const x = Buffer.from(a),
     y = Buffer.from(b);
@@ -213,8 +239,23 @@ export async function createApp(config: Config, options: AppOptions = {}) {
     storage.close();
     throw error;
   }
-  const transfers = new Transfers(storage),
+  const agents = new Agents(storage),
+    transfers = new Transfers(storage),
     locks = new FileLocks();
+  // Re-checks credentials after a wait: the agent for a bearer token, null for the owner's session.
+  function principal(
+    cookie: string | null | undefined,
+    authorization: string | null | undefined,
+  ): Agent | null {
+    if (authorization != null) {
+      const agent = agents.verify(authorization);
+      if (!agent) throw new HttpError(401, 'Agent token is invalid or expired');
+      return agent;
+    }
+    if (!auth.session(cookies(cookie ?? '')[SESSION] || ''))
+      throw new HttpError(401, 'Authentication required');
+    return null;
+  }
   function checkFile(id: string) {
     const row = storage.get(id);
     if (!row) throw new HttpError(404, 'Not found');
@@ -236,12 +277,10 @@ export async function createApp(config: Config, options: AppOptions = {}) {
           async lock(signal, release) {
             await lock.lock(signal, release);
             try {
-              if (
-                !auth.session(
-                  cookies(req.headers.get('cookie') || '')[SESSION] || '',
-                )
-              )
-                throw new HttpError(401, 'Authentication required');
+              principal(
+                req.headers.get('cookie'),
+                req.headers.get('authorization'),
+              );
               if (req.method !== 'POST') checkFile(id);
             } catch (error) {
               await lock.unlock();
@@ -252,6 +291,17 @@ export async function createApp(config: Config, options: AppOptions = {}) {
         };
       },
     }),
+    // Only the server sets `source`: the agent's name, or nothing for the owner.
+    onUploadCreate: async (req, upload) => {
+      const { source: _client, ...metadata } = upload.metadata ?? {};
+      const agent = principal(
+        req.headers.get('cookie'),
+        req.headers.get('authorization'),
+      );
+      return {
+        metadata: agent ? { ...metadata, source: agent.name } : metadata,
+      };
+    },
     onResponseError: (_req, error) => ({
       status_code:
         error instanceof HttpError
@@ -307,6 +357,7 @@ export async function createApp(config: Config, options: AppOptions = {}) {
     if (cleaning) return cleaning;
     cleaning = (async () => {
       auth.prune();
+      agents.prune();
       storage.pruneTexts();
       let failure: { error: unknown } | undefined;
       for (const row of storage.rows())
@@ -383,21 +434,56 @@ export async function createApp(config: Config, options: AppOptions = {}) {
         req.headers['sec-fetch-site'] === 'cross-site'
       )
         throw new HttpError(403, 'Same-origin requests required');
-      const session = auth.session(c[SESSION] || '');
-      if (!session) throw new HttpError(401, 'Authentication required');
-      if (!['GET', 'HEAD', 'OPTIONS'].includes(method)) {
-        const csrf = req.headers['x-csrf-token'];
-        if (
-          typeof csrf !== 'string' ||
-          !equal(csrf, session.csrf) ||
-          req.headers.origin !== config.origin
+      const authorization = req.headers.authorization;
+      if (authorization !== undefined && c[SESSION] !== undefined)
+        throw new HttpError(
+          400,
+          'Send a session cookie or an agent token, not both',
+        );
+      if (
+        method === 'POST' &&
+        ['/api/agent/pairings', '/api/agent/pairings/poll'].includes(
+          url.pathname,
         )
-          throw new HttpError(403, 'CSRF validation failed');
+      ) {
+        if (c[SESSION] !== undefined)
+          throw new HttpError(400, 'Agent pairing does not use a session');
+        if (authorization !== undefined)
+          throw new HttpError(403, 'Agent tokens cannot use this route');
+        const body = await readJSON(req, 4096, 'pairing');
+        if (url.pathname === '/api/agent/pairings')
+          json(res, 201, agents.start(body));
+        else {
+          const issued = agents.poll(body);
+          if (issued) json(res, 200, issued);
+          else json(res, 202, { status: 'pending' });
+        }
+        return;
+      }
+      let session: Session | undefined;
+      if (authorization !== undefined) {
+        // Bearer requests need no CSRF token (browsers never attach one) but only reach scoped routes.
+        const agent = principal(undefined, authorization)!,
+          scope = agentScope(method, url.pathname);
+        if (!scope || !agent.scopes.includes(scope))
+          throw new HttpError(403, 'Agent tokens cannot use this route');
+      } else {
+        session = auth.session(c[SESSION] || '');
+        if (!session) throw new HttpError(401, 'Authentication required');
+        if (!['GET', 'HEAD', 'OPTIONS'].includes(method)) {
+          const csrf = req.headers['x-csrf-token'];
+          if (
+            typeof csrf !== 'string' ||
+            !equal(csrf, session.csrf) ||
+            req.headers.origin !== config.origin
+          )
+            throw new HttpError(403, 'CSRF validation failed');
+        }
       }
       if (url.pathname === '/api/session' && method === 'GET') {
         json(res, 200, {
           authenticated: true,
-          csrfToken: session.csrf,
+          csrfToken: session!.csrf,
           retentionDays: storage.retentionDays(),
           ...auth.profile(),
         });
@@ -439,6 +525,35 @@ export async function createApp(config: Config, options: AppOptions = {}) {
         else json(res, 200, result);
         return;
       }
+      if (
+        method === 'POST' &&
+        ['/api/agent/pairings/lookup', '/api/agent/pairings/approve'].includes(
+          url.pathname,
+        )
+      ) {
+        const body = await readJSON(req, 4096, 'pairing');
+        if (!auth.session(c[SESSION] || ''))
+          throw new HttpError(401, 'Authentication required');
+        json(
+          res,
+          200,
+          url.pathname.endsWith('/lookup')
+            ? agents.lookup(body)
+            : agents.approve(body),
+        );
+        return;
+      }
+      if (url.pathname === '/api/agents' && method === 'GET') {
+        json(res, 200, { agents: agents.list() });
+        return;
+      }
+      const agentMatch = /^\/api\/agents\/([a-f0-9-]{36})$/.exec(url.pathname);
+      if (agentMatch && method === 'DELETE') {
+        agents.disconnect(agentMatch[1]);
+        res.writeHead(204);
+        res.end();
+        return;
+      }
       if (url.pathname === '/api/files' && method === 'GET') {
         const q = (url.searchParams.get('q') || '').toLocaleLowerCase();
         const files = storage
@@ -458,6 +573,7 @@ export async function createApp(config: Config, options: AppOptions = {}) {
             size: r.size,
             uploadedAt: new Date(r.uploadedAt!).toISOString(),
             expiresAt: new Date(r.expiresAt).toISOString(),
+            source: r.source,
           }));
         json(res, 200, {
           files,
@@ -476,15 +592,19 @@ export async function createApp(config: Config, options: AppOptions = {}) {
             res.end();
           } else json(res, 200, { texts: storage.texts().map(textJSON) });
         } else if (method === 'POST') {
-          const body = await readTextBody(req);
+          const body = await readJSON(req);
           if (!body || typeof body !== 'object' || Array.isArray(body))
             throw new HttpError(400, 'Send an object containing text');
-          if (!auth.session(c[SESSION] || ''))
-            throw new HttpError(401, 'Authentication required');
+          const agent = principal(req.headers.cookie, authorization);
           json(
             res,
             201,
-            textJSON(storage.addText((body as { text?: unknown }).text)),
+            textJSON(
+              storage.addText(
+                (body as { text?: unknown }).text,
+                agent?.name ?? null,
+              ),
+            ),
           );
         } else throw new HttpError(405, 'Method not allowed');
         return;
@@ -539,8 +659,7 @@ export async function createApp(config: Config, options: AppOptions = {}) {
               const body = JSON.parse(await response.text());
               if (typeof body.error === 'string') message = body.error;
             } catch {}
-            json(res, response.status, { error: message });
-            return;
+            throw new HttpError(response.status, message);
           }
           if (res.destroyed) {
             await response.body?.cancel();
@@ -552,8 +671,7 @@ export async function createApp(config: Config, options: AppOptions = {}) {
           return;
         }
         const send = await locks.with(id!, async () => {
-          if (!auth.session(c[SESSION] || ''))
-            throw new HttpError(401, 'Authentication required');
+          principal(req.headers.cookie, authorization);
           checkFile(id!);
           if (method === 'DELETE' && !fileMatch![2]) {
             await transfers.remove(id!);
@@ -677,6 +795,8 @@ export async function createApp(config: Config, options: AppOptions = {}) {
         res.destroy();
         return;
       }
+      if (error?.status === 401 && req.headers.authorization !== undefined)
+        res.setHeader('WWW-Authenticate', 'Bearer');
       json(res, error instanceof HttpError ? error.status : 500, {
         error: error instanceof HttpError ? error.message : 'Request failed',
       });
