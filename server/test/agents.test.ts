@@ -57,6 +57,24 @@ const count = (f: F, table: string) =>
     }
   ).n;
 
+test('poll confirms an agent only during the pairing window; the token keeps working', async () => {
+  const f = await fixture();
+  try {
+    const { token } = await pair(f);
+    const poll = () => post(f, '/api/agent/pairings/poll', { token });
+    f.setNow(f.now() + 10 * 60000 - 1);
+    assert.equal((await poll()).status, 200);
+    f.setNow(f.now() + 2);
+    assert.equal((await poll()).status, 404);
+    assert.equal(
+      (await f.request('/api/files', { headers: bearer(token) })).status,
+      200,
+    );
+  } finally {
+    await f.close();
+  }
+});
+
 test('approve creates the agent at once for the token issued at start', async () => {
   const f = await fixture();
   try {
@@ -186,14 +204,6 @@ test('approve creates the agent at once for the token issued at start', async ()
     assert.equal(
       (await agents(f))[0].lastUsedAt,
       new Date(now + 1000).toISOString(),
-    );
-    // After one pairing lifetime, poll no longer confirms the token; the token still works.
-    f.setNow(now + 1000 + 10 * 60000 + 1);
-    assert.equal((await poll()).status, 404);
-    assert.equal(
-      (await f.request('/api/files', { headers: bearer(started.token) }))
-        .status,
-      200,
     );
 
     const disconnect = () =>
