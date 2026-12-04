@@ -219,7 +219,7 @@ export async function createApp(config: Config, options: AppOptions = {}) {
     releaseDir = options.releaseDir ?? defaultReleaseDir;
   // The release tag without its v; a development checkout has no BUILD_MANIFEST and no version.
   const version =
-    /^TAG=v(.+)$/m.exec(
+    /^TAG=v([^\r\n]+)$/m.exec(
       await readFile(path.join(releaseDir, 'BUILD_MANIFEST'), 'utf8').catch(
         (error) => {
           if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
@@ -459,13 +459,16 @@ export async function createApp(config: Config, options: AppOptions = {}) {
       const file = await open(
         path.join(releaseDir, 'cli', 'storagi.tgz'),
         'r',
-      ).catch(() => {
+      ).catch((error) => {
+        if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
         throw new HttpError(404, 'Not found');
       });
       try {
+        const info = await file.stat();
+        if (!info.isFile()) throw new HttpError(404, 'Not found');
         res.writeHead(200, {
           'Content-Type': 'application/gzip',
-          'Content-Length': (await file.stat()).size,
+          'Content-Length': info.size,
           'Cache-Control': 'no-cache',
         });
         if (method === 'HEAD') res.end();

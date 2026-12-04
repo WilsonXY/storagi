@@ -69,6 +69,13 @@ test('without a packed CLI (development) the package route is 404', async () => 
   } finally {
     await f.close();
   }
+  // A directory in its place is not a package either.
+  const g = await fixture(100, { 'cli/storagi.tgz/x': 'not a file' });
+  try {
+    assert.equal((await g.request('/cli/storagi.tgz')).status, 404);
+  } finally {
+    await g.close();
+  }
 });
 
 test('Storagi-Version is on bearer and pairing responses only', async () => {
