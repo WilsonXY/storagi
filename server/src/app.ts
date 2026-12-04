@@ -2,11 +2,18 @@ import http from 'node:http';
 import { Server as TusServer } from '@tus/server';
 import { NodeRequest } from 'srvx/node';
 import path from 'node:path';
-import { readdir, stat, open, mkdir, realpath } from 'node:fs/promises';
+import {
+  readdir,
+  readFile,
+  stat,
+  open,
+  mkdir,
+  realpath,
+} from 'node:fs/promises';
 import { pipeline } from 'node:stream/promises';
 import { spawn } from 'node:child_process';
 import { Transfers, FileLocks } from './transfers.js';
-import { serveShell, defaultWebDir } from './static.js';
+import { serveShell, defaultWebDir, defaultReleaseDir } from './static.js';
 import { timingSafeEqual } from 'node:crypto';
 import type * as oidc from 'openid-client';
 import type { Config } from './config.js';
@@ -18,9 +25,11 @@ export type AppOptions = {
   now?: () => number;
   freeBytes?: () => number;
   webDir?: string;
+  releaseDir?: string;
 };
 const SESSION = '__Host-storagi-session',
-  FLOW = '__Host-storagi-flow';
+  FLOW = '__Host-storagi-flow',
+  PAIRING = ['/api/agent/pairings', '/api/agent/pairings/poll'];
 function cookies(header: string | undefined) {
   return Object.fromEntries(
     (header || '').split(';').map((c) => {
@@ -206,7 +215,18 @@ function equal(a: string, b: string) {
   return x.length === y.length && timingSafeEqual(x, y);
 }
 export async function createApp(config: Config, options: AppOptions = {}) {
-  const webDir = options.webDir ?? defaultWebDir;
+  const webDir = options.webDir ?? defaultWebDir,
+    releaseDir = options.releaseDir ?? defaultReleaseDir;
+  // The release tag without its v; a development checkout has no BUILD_MANIFEST and no version.
+  const version =
+    /^TAG=v([^\r\n]+)$/m.exec(
+      await readFile(path.join(releaseDir, 'BUILD_MANIFEST'), 'utf8').catch(
+        (error) => {
+          if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
+          return '';
+        },
+      ),
+    )?.[1] ?? null;
   await mkdir(config.dataDir, { recursive: true, mode: 0o700 });
   const dataPath = await realpath(config.dataDir);
   const webPath = await realpath(webDir).catch((error) => {
@@ -428,24 +448,53 @@ export async function createApp(config: Config, options: AppOptions = {}) {
       }
       return;
     }
+    const crossSite =
+      (req.headers.origin && req.headers.origin !== config.origin) ||
+      req.headers['sec-fetch-site'] === 'cross-site';
+    // The shelf's own CLI package, public: `npm install -g <origin>/cli/storagi.tgz`.
+    if (url.pathname === '/cli/storagi.tgz') {
+      if (crossSite) throw new HttpError(403, 'Same-origin requests required');
+      if (!['GET', 'HEAD'].includes(method))
+        throw new HttpError(405, 'Method not allowed');
+      const file = await open(
+        path.join(releaseDir, 'cli', 'storagi.tgz'),
+        'r',
+      ).catch((error) => {
+        const code = (error as NodeJS.ErrnoException).code;
+        if (code !== 'ENOENT' && code !== 'ENOTDIR') throw error;
+        throw new HttpError(404, 'Not found');
+      });
+      try {
+        const info = await file.stat();
+        if (!info.isFile()) throw new HttpError(404, 'Not found');
+        res.writeHead(200, {
+          'Content-Type': 'application/gzip',
+          'Content-Length': info.size,
+          'Cache-Control': 'no-cache',
+        });
+        if (method === 'HEAD') res.end();
+        else await pipeline(file.createReadStream({ autoClose: false }), res);
+      } finally {
+        await file.close();
+      }
+      return;
+    }
     if (url.pathname.startsWith('/api') || url.pathname.startsWith('/auth')) {
-      if (
-        (req.headers.origin && req.headers.origin !== config.origin) ||
-        req.headers['sec-fetch-site'] === 'cross-site'
-      )
-        throw new HttpError(403, 'Same-origin requests required');
       const authorization = req.headers.authorization;
+      // Lets an agent's CLI notice that the shelf serves a different version of it.
+      if (
+        version &&
+        (authorization !== undefined ||
+          (method === 'POST' && PAIRING.includes(url.pathname)))
+      )
+        res.setHeader('Storagi-Version', version);
+      if (crossSite) throw new HttpError(403, 'Same-origin requests required');
       if (authorization !== undefined && c[SESSION] !== undefined)
         throw new HttpError(
           400,
           'Send a session cookie or an agent token, not both',
         );
-      if (
-        method === 'POST' &&
-        ['/api/agent/pairings', '/api/agent/pairings/poll'].includes(
-          url.pathname,
-        )
-      ) {
+      if (method === 'POST' && PAIRING.includes(url.pathname)) {
         if (c[SESSION] !== undefined)
           throw new HttpError(400, 'Agent pairing does not use a session');
         if (authorization !== undefined)

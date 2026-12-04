@@ -2,13 +2,23 @@ import http from 'node:http';
 import path from 'node:path';
 import { tmpdir } from 'node:os';
 import assert from 'node:assert/strict';
-import { mkdtemp, rm } from 'node:fs/promises';
+import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { once } from 'node:events';
 import { createApp } from '../src/app.js';
 import { identity } from './helpers.js';
 import type { Config } from '../src/config.js';
-export async function fixture(budgetBytes = 100) {
+// `release` writes files into the release root first, e.g. BUILD_MANIFEST or cli/storagi.tgz.
+export async function fixture(
+  budgetBytes = 100,
+  release: Record<string, string | Buffer> = {},
+) {
   const dir = await mkdtemp(path.join(tmpdir(), 'app-'));
+  for (const [name, body] of Object.entries(release)) {
+    await mkdir(path.dirname(path.join(dir, 'release', name)), {
+      recursive: true,
+    });
+    await writeFile(path.join(dir, 'release', name), body);
+  }
   const id = await identity();
   const probe = http.createServer().listen(0, '127.0.0.1');
   await once(probe, 'listening');
@@ -30,6 +40,7 @@ export async function fixture(budgetBytes = 100) {
     now: () => now,
     freeBytes: () => 1e9,
     webDir: dir + '/no-web',
+    releaseDir: dir + '/release',
   });
   let base = '';
   async function listen() {
@@ -98,6 +109,7 @@ export async function fixture(budgetBytes = 100) {
         now: () => now,
         freeBytes: () => 1e9,
         webDir: dir + '/no-web',
+        releaseDir: dir + '/release',
       });
       await listen();
     },

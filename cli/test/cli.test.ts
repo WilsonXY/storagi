@@ -25,6 +25,9 @@ const repo = path.resolve(import.meta.dirname, '../..');
 const tsx = path.join(repo, 'server/node_modules/.bin/tsx');
 const entry = path.join(repo, 'cli/src/storagi.ts');
 const UUID = /^[a-f0-9-]{36}$/;
+const VERSION = JSON.parse(
+  await readFile(path.join(repo, 'cli/package.json'), 'utf8'),
+).version as string;
 const outputs: string[] = [];
 const tokens = new Set<string>();
 
@@ -81,10 +84,10 @@ function cli(
 const run = (args: string[], options?: Parameters<typeof cli>[1]) =>
   cli(args, options).done;
 
-const ownerPost = (url: string, body: unknown) =>
-  f.request(url, {
+const ownerPost = (url: string, body: unknown, g: F = f) =>
+  g.request(url, {
     method: 'POST',
-    headers: { ...f.headers, 'content-type': 'application/json' },
+    headers: { ...g.headers, 'content-type': 'application/json' },
     body: JSON.stringify(body),
   });
 
@@ -101,12 +104,18 @@ async function codeFrom(child: ReturnType<typeof cli>) {
 }
 
 // Logs in through the real pairing flow, approving as the owner.
-async function login(env: Record<string, string>, extra: string[] = []) {
-  const child = cli(['login', '--url', f.config.origin, ...extra], { env });
+async function login(
+  env: Record<string, string>,
+  extra: string[] = [],
+  g: F = f,
+) {
+  const child = cli(['login', '--url', g.config.origin, ...extra], { env });
   const userCode = await codeFrom(child);
-  const approved = await ownerPost('/api/agent/pairings/approve', {
-    userCode,
-  });
+  const approved = await ownerPost(
+    '/api/agent/pairings/approve',
+    { userCode },
+    g,
+  );
   assert.equal(approved.status, 200);
   const result = await child.done;
   assert.equal(result.code, 0, result.stderr);
@@ -161,11 +170,17 @@ test('login pairs end to end and stores a private config', async () => {
   const status = await run(['status'], { env });
   assert.equal(status.code, 0, status.stderr);
   assert.match(status.stdout, new RegExp('Connected to ' + f.config.origin));
+  assert.equal(status.stdout, `Connected to ${f.config.origin}\n`);
+  assert.equal(status.stderr, '');
   const json = await run(['status', '--json'], { env });
+  // A shelf without a release version sends none: shelfVersion is null and nothing warns.
   assert.deepEqual(JSON.parse(json.stdout), {
     url: f.config.origin,
     connected: true,
+    version: VERSION,
+    shelfVersion: null,
   });
+  assert.equal(json.stderr, '');
 
   // A named login with --json reports the agent but never the token.
   const { env: env2, file: file2 } = await home();
@@ -278,7 +293,15 @@ test('usage errors exit 2 and help exits 0', async () => {
   }
   const help = await run(['--help']);
   assert.equal(help.code, 0);
-  for (const command of ['login', 'push', 'pull', 'text send', '--json'])
+  for (const command of [
+    'login',
+    'push',
+    'pull',
+    'text send',
+    'update',
+    '--json',
+    '--version',
+  ])
     assert.ok(help.stdout.includes(command), command);
 });
 
@@ -516,10 +539,155 @@ test('a disconnected agent exits 3', async () => {
   }
 });
 
+test('--version prints the CLI version', async () => {
+  assert.notEqual(VERSION, '1.4.0');
+  const plain = await run(['--version']);
+  assert.equal(plain.code, 0, plain.stderr);
+  assert.equal(plain.stdout, VERSION + '\n');
+  const json = await run(['--version', '--json']);
+  assert.equal(json.code, 0, json.stderr);
+  assert.deepEqual(JSON.parse(json.stdout), { version: VERSION });
+});
+
+test('a shelf with another version warns once on stderr, leaving stdout and exit codes alone', async () => {
+  const warning = `storagi: this shelf has storagi 1.4.0 (you have ${VERSION}). Run: storagi update\n`;
+  const g = await fixture(64 * 1024 ** 2, { BUILD_MANIFEST: 'TAG=v1.4.0\n' });
+  try {
+    const { env, file } = await home();
+    const loggedIn = await login(env, ['--json'], g);
+    assert.equal(loggedIn.stderr.split(warning).length, 2, loggedIn.stderr);
+    assert.ok(JSON.parse(loggedIn.stdout).agent);
+    await tokenAt(file);
+    const listed = await run(['ls', '--json'], { env });
+    assert.equal(listed.code, 0, listed.stderr);
+    assert.deepEqual(JSON.parse(listed.stdout), { files: [] });
+    assert.equal(listed.stderr, warning);
+    // An upload makes several requests and still warns once.
+    const small = path.join(dir, 'versioned.txt');
+    await writeFile(small, 'v\n');
+    const pushed = await run(['push', small, '--json'], { env });
+    assert.equal(pushed.code, 0, pushed.stderr);
+    assert.equal(JSON.parse(pushed.stdout).files.length, 1);
+    assert.equal(pushed.stderr, warning);
+    const status = await run(['status'], { env });
+    assert.equal(status.code, 0, status.stderr);
+    assert.equal(
+      status.stdout,
+      `Connected to ${g.config.origin} (shelf 1.4.0, this CLI ${VERSION})\n`,
+    );
+    const json = await run(['status', '--json'], { env });
+    assert.deepEqual(JSON.parse(json.stdout), {
+      url: g.config.origin,
+      connected: true,
+      version: VERSION,
+      shelfVersion: '1.4.0',
+    });
+    assert.equal(json.stderr, warning);
+    // A rejected token still warns, and still exits 3.
+    const rejected = await run(['ls'], {
+      env: { ...env, STORAGI_TOKEN: 'stgi_' + 'A'.repeat(43) },
+    });
+    assert.equal(rejected.code, 3);
+    assert.equal(rejected.stderr.split(warning).length, 2, rejected.stderr);
+  } finally {
+    await g.close();
+  }
+});
+
+test('a shelf with the same version does not warn', async () => {
+  const g = await fixture(100, { BUILD_MANIFEST: `TAG=v${VERSION}\n` });
+  try {
+    const { env } = await home();
+    const loggedIn = await login(env, [], g);
+    assert.doesNotMatch(loggedIn.stderr, /update/);
+    for (const args of [['ls'], ['status']]) {
+      const result = await run(args, { env });
+      assert.equal(result.code, 0, result.stderr);
+      assert.equal(result.stderr, '');
+    }
+    assert.equal(
+      (await run(['status'], { env })).stdout,
+      `Connected to ${g.config.origin}\n`,
+    );
+  } finally {
+    await g.close();
+  }
+});
+
+test(
+  'update installs the package from the shelf with npm, passing its exit status through',
+  {
+    // On Windows update runs the npm beside node.exe, not the fake one on PATH.
+    skip: process.platform === 'win32',
+  },
+  async () => {
+    // A fake npm first on PATH prints its arguments and exits with $FAKE_NPM_EXIT.
+    const bin = path.join(dir, 'fake-bin');
+    await mkdir(bin, { recursive: true });
+    await writeFile(
+      path.join(bin, 'npm'),
+      '#!/usr/bin/env node\n' +
+        'console.log(JSON.stringify(process.argv.slice(2)));\n' +
+        'console.error("npm says hi");\n' +
+        'process.exitCode = Number(process.env.FAKE_NPM_EXIT || 0);\n',
+      { mode: 0o755 },
+    );
+    const PATH = bin + path.delimiter + process.env.PATH;
+    const { env } = await home();
+    const shelf = 'https://shelf.example';
+    const update = (extra: Record<string, string>, args = ['update']) =>
+      run(args, { env: { ...env, PATH, ...extra } });
+    let result = await update({ STORAGI_URL: shelf + '/some/path?x=1' });
+    assert.equal(result.code, 0, result.stderr);
+    assert.deepEqual(JSON.parse(result.stdout), [
+      'install',
+      '-g',
+      '--allow-remote=all',
+      shelf + '/cli/storagi.tgz',
+    ]);
+    assert.match(result.stderr, /npm says hi/);
+    result = await update({ STORAGI_URL: shelf, FAKE_NPM_EXIT: '7' });
+    assert.equal(result.code, 7);
+    // The saved URL works without a token being needed.
+    const { env: saved, file } = await home();
+    await mkdir(path.dirname(file), { recursive: true });
+    await writeFile(file, JSON.stringify({ url: shelf }));
+    result = await run(['update'], {
+      env: { ...saved, PATH },
+    });
+    assert.equal(result.code, 0, result.stderr);
+    assert.deepEqual(JSON.parse(result.stdout)[3], shelf + '/cli/storagi.tgz');
+    // No URL, an unsafe URL, --json or arguments are refused before npm runs.
+    result = await update({});
+    assert.equal(result.code, 3);
+    assert.match(result.stderr, /storagi login/);
+    for (const [extra, args] of [
+      [{ STORAGI_URL: 'http://example.com' }, ['update']],
+      [{ STORAGI_URL: shelf }, ['update', '--json']],
+      [{ STORAGI_URL: shelf }, ['update', 'now']],
+    ] as const) {
+      result = await update(extra, [...args]);
+      assert.equal(result.code, 2, args.join(' ') + ': ' + result.stderr);
+      assert.equal(result.stdout, '');
+    }
+  },
+);
+
 test('no output ever contains a token or device secret', () => {
   assert.ok(tokens.size >= 4);
   const all = outputs.join('\n');
   for (const token of tokens) assert.ok(!all.includes(token));
   assert.doesNotMatch(all, /stgi_/);
   assert.doesNotMatch(all, /[A-Za-z0-9_-]{43}/);
+});
+
+test('every runtime dependency is bundled into the package', async () => {
+  // The shelf's package must install without fetching anything from the registry.
+  const pkg = JSON.parse(
+    await readFile(new URL('../package.json', import.meta.url), 'utf8'),
+  );
+  assert.deepEqual(
+    Object.keys(pkg.dependencies).sort(),
+    [...pkg.bundleDependencies].sort(),
+  );
 });
