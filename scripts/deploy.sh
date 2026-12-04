@@ -40,11 +40,15 @@ echo "deploy: building $tag ($commit) in $staging"
 git -C "$repo" archive "$commit" | tar -x -C "$staging"
 (cd "$staging" && npm run setup && npm run check)
 (cd "$staging/server" && npm prune --omit=dev)
+rm -rf "$staging/node_modules" "$staging/web/node_modules"
 # The shelf serves its own CLI, versioned as the tag, at /cli/storagi.tgz; nothing else in cli/ ships.
-(cd "$staging/cli" && npm pkg set "version=${tag#v}" && npm pack --silent --pack-destination .. >/dev/null)
-rm -rf "$staging/cli" "$staging/node_modules" "$staging/web/node_modules"
-mkdir "$staging/cli"
-mv "$staging/storagi-cli-${tag#v}.tgz" "$staging/cli/storagi.tgz"
+# The shrinkwrap pins its dependencies to the checked lockfile. Tags from before the CLI have no cli/.
+if [[ -d $staging/cli ]]; then
+  (cd "$staging/cli" && npm pkg set "version=${tag#v}" && npm shrinkwrap --silent && npm pack --silent --pack-destination .. >/dev/null)
+  rm -rf "$staging/cli"
+  mkdir "$staging/cli"
+  mv "$staging/storagi-cli-${tag#v}.tgz" "$staging/cli/storagi.tgz"
+fi
 # The node the unit runs must load the native SQLite binding.
 node=$(sed -n 's/^ExecStart=\([^ ]*\) .*/\1/p' "$staging/deploy/storagi.service")
 (cd "$staging/server" && "$node" -e "new (require('better-sqlite3'))(':memory:').prepare('select 1').get()")

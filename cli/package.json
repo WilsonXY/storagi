@@ -12,7 +12,8 @@
     "storagi": "dist/storagi.js"
   },
   "files": [
-    "dist"
+    "dist",
+    "npm-shrinkwrap.json"
   ],
   "scripts": {
     "test": "../server/node_modules/.bin/tsx --test test/*.test.ts",

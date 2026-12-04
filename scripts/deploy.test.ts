@@ -114,9 +114,9 @@ before(() => {
   write(
     `${src}/build.sh`,
     [
-      'mkdir -p server/dist/src server/node_modules/better-sqlite3 server/node_modules/.bin web/dist web/node_modules/vite node_modules/prettier cli/dist cli/node_modules/tus-js-client',
-      'echo "console.log(2)" > cli/dist/storagi.js',
-      'echo dev > cli/node_modules/tus-js-client/index.js',
+      'mkdir -p server/dist/src server/node_modules/better-sqlite3 server/node_modules/.bin web/dist web/node_modules/vite node_modules/prettier',
+      // Tags from before the CLI have no cli/.
+      'if [ -f cli/package.json ]; then mkdir -p cli/dist cli/node_modules/tus-js-client && echo "console.log(2)" > cli/dist/storagi.js && echo dev > cli/node_modules/tus-js-client/index.js; fi',
       'echo "console.log(1)" > server/dist/src/main.js',
       'cp server/src/config.js server/dist/src/config.js',
       'echo "module.exports = class { prepare() { return { get: () => 1 }; } };" > server/node_modules/better-sqlite3/index.js',
@@ -134,16 +134,19 @@ before(() => {
   );
   write(`${src}/server/src/config.js`, configJs);
   write(`${src}/server/package-lock.json`, '{"lockfileVersion":3}\n');
-  write(
-    `${src}/cli/package.json`,
-    '{"name":"storagi-cli","version":"0.0.0-dev","files":["dist"],"bin":{"storagi":"dist/storagi.js"}}\n',
-  );
-  for (const s of ['deploy.sh', 'storagi-promote', 'verify-release.sh'])
+  const verify = readFileSync(`${repo}/scripts/verify-release.sh`, 'utf8');
+  for (const s of ['deploy.sh', 'storagi-promote'])
     write(
       `${src}/scripts/${s}`,
       readFileSync(`${repo}/scripts/${s}`, 'utf8'),
       0o755,
     );
+  // Until v1.0.0 the fixture is a release from before the CLI: no cli/, and its own check doesn't hash one.
+  write(
+    `${src}/scripts/verify-release.sh`,
+    verify.replace(' cli/storagi.tgz)', ')'),
+    0o755,
+  );
   // Same unit, but the native check and NODE stamp use the node running these tests.
   write(
     `${src}/deploy/storagi.service`,
@@ -158,12 +161,22 @@ before(() => {
     git add -A && git commit -qm broken && git tag v0.0.1`,
   );
   pkg('test -f server/dist/src/main.js');
+  sh(src, `git commit -qam good && git tag v0.9.0`);
+  write(
+    `${src}/cli/package.json`,
+    '{"name":"storagi-cli","version":"0.0.0-dev","files":["dist","npm-shrinkwrap.json"],"bin":{"storagi":"dist/storagi.js"}}\n',
+  );
+  write(
+    `${src}/cli/package-lock.json`,
+    '{"name":"storagi-cli","version":"0.0.0-dev","lockfileVersion":3,"requires":true,"packages":{"":{"name":"storagi-cli","version":"0.0.0-dev"}}}\n',
+  );
+  write(`${src}/scripts/verify-release.sh`, verify, 0o755);
   sh(
     src,
-    `git commit -qam good && git tag v1.0.0
+    `git add -A && git commit -qm cli && git tag v1.0.0
     echo note > notes.txt && git add notes.txt && git commit -qm newer && git tag v1.1.0
     git checkout -q -b side && echo side > side.txt && git add side.txt && git commit -qm side && git tag v9.9.9 && git checkout -q main
-    git push -q origin main v0.0.1 v1.0.0 v1.1.0 v9.9.9`,
+    git push -q origin main v0.0.1 v0.9.0 v1.0.0 v1.1.0 v9.9.9`,
   );
   // Staging dirs exactly as scripts/deploy.sh hands them to the helper, kept by a capturing sudo.
   const b = fixture('https://example.invalid', { bare: true });
@@ -620,10 +633,10 @@ test(
       ).version,
       '1.1.0',
     );
-    assert.match(
-      sh(f.dir, `tar -tzf '${release}/cli/storagi.tgz'`),
-      /^package\/dist\/storagi\.js$/m,
-    );
+    const packed = sh(f.dir, `tar -tzf '${release}/cli/storagi.tgz'`);
+    assert.match(packed, /^package\/dist\/storagi\.js$/m);
+    // Its dependencies are pinned by a shrinkwrap made from the lockfile.
+    assert.match(packed, /^package\/npm-shrinkwrap\.json$/m);
     assert.equal(
       JSON.parse(readFileSync(`${f.clone}/cli/package.json`, 'utf8')).version,
       '0.0.0-dev',
@@ -775,6 +788,12 @@ test(
       readdirSync(`${f.opt}/releases`).sort(),
       [name, second, 'v0.3.0-old3'].sort(),
     );
+    // Rolling back to a tag from before the CLI works: it ships no cli/.
+    const before = f.run('v0.9.0');
+    assert.equal(before.status, 0, before.out);
+    const third = readlinkSync(`${f.opt}/current`);
+    assert.match(path.basename(third), /^v0\.9\.0-/);
+    assert.ok(!existsSync(`${f.opt}/${third}/cli`));
   },
 );
 
