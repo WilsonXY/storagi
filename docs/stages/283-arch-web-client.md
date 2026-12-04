@@ -40,6 +40,7 @@ Commits: the `refactor(web)` commit and the `docs(stages)` commit on `t3/arch-1-
 - `npx --yes prettier@3.9.10 --write` on the changed TypeScript files, locally.
 - On the remote box via `remote-run.sh`, from the worktree: `npm run setup`, `npm run format:check` (all files pass), then `vitest run` on the request, text-shelf, transfers, dashboard, agents, retention and session-resume test files (7 files, 179 tests passed) and `tsc --noEmit` in `web` (passed).
 - Full `npm run setup && npm run format:check && npm run check` on the remote box (it ran there, not the local fallback), on the tree committed as `222e926`: exit 0. Format check clean; server 75/75, web 17 files and 214/214 tests, cli 17/17, acceptance 11/11, deploy 154/154; the three type checks and three builds passed.
+- After review (coordinator, stage 284): the branch was rebased onto the fixed docs branch (refactor now `67ebdb7`); review fixes `0cd90e5` and `329cf64` followed. The full `npm run format:check && npm run check` passed again on `0cd90e5` on the remote box (server 75, web 214, cli 17, acceptance 11, deploy 154, three type checks and builds). `329cf64` adds only one test, which fails with the null-body fix reverted and passes with it (`vitest run tests/request.test.ts`, 7/7).
 - The two CI browser checks (`scripts/acceptance-text-browser.test.ts`, `scripts/acceptance-retention-browser.test.ts`) were not run: they need a pinned Playwright Chromium and ffmpeg installed on the box, which this stage did not set up. CI runs them on the PR.
 
 ## Findings and limitations
