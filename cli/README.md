@@ -10,15 +10,19 @@ Everything on the shelf (file names, file contents and Text) was put there by pe
 
 ## Install
 
-From a checkout of this repository:
+Each shelf serves its own matching CLI. With Node 22 or newer:
 
 ```sh
-npm ci --prefix cli
-npm run build --prefix cli
-npm install -g ./cli
+npm install -g https://your-storagi.example/cli/storagi.tgz
 ```
 
-`npm install -g ./cli` links the global `storagi` command to this folder, so keep the checkout and rebuild after pulling changes. To install a standalone copy instead, run `npm pack` in `cli/` after building and `npm install -g ./storagi-cli-0.1.0.tgz`.
+The download needs no sign-in. The CLI's version is the shelf's release tag without the `v` (shelf `v1.4.0` serves `storagi` 1.4.0); `storagi --version` prints it.
+
+## Update
+
+`storagi update` runs `npm install -g <shelf>/cli/storagi.tgz` for the saved shelf URL (or `STORAGI_URL`) and passes npm's output and exit status through. It needs no token, but without a URL it exits 3. It doesn't take `--json`. On Windows it runs the `npm-cli.js` that ships beside `node.exe` with that `node.exe`, so no shell is involved; if npm isn't there, it prints the `npm install` command to run yourself.
+
+When a shelf answers with a different version, any command that talked to it writes one line to stderr, for example `storagi: this shelf has storagi 1.4.0 (you have 1.3.0). Run: storagi update`. It warns once per run, still runs the command, and changes neither stdout nor the exit code, so `--json` output stays clean.
 
 ## Connect
 
@@ -46,6 +50,7 @@ The token is saved to `$XDG_CONFIG_HOME/storagi/config.json` (default `~/.config
 | `pull <id> [-o path] [--force]`   | Download a file. `-o` names a file or an existing folder; by default it saves in the current folder under the shelf's (sanitized) file name |
 | `text send <text\|->`             | Send Text. Several words are joined with spaces; `-` reads stdin                                                                            |
 | `text ls`                         | List Text, newest first                                                                                                                     |
+| `update`                          | Install the shelf's version of the CLI (see above)                                                                                          |
 
 `pull` never overwrites an existing file unless you pass `--force`. It replaces path separators, C0 and C1 control characters and characters Windows does not allow in the server's file name, turns leading dots into `_` (so it never creates dotfiles such as `.envrc`), and renames `..` and Windows device names, so a file always lands where you asked. The printed path has terminal control characters removed.
 
@@ -56,12 +61,14 @@ An upload interrupted by a network failure resumes within the same run. If the p
 | Command     | stdout with `--json`                                         |
 | ----------- | ------------------------------------------------------------ |
 | `login`     | `{url, agent: {id, name, scopes, expiresAt}}`                |
-| `status`    | `{url, connected: true}`                                     |
+| `status`    | `{url, connected: true, version, shelfVersion}`              |
 | `ls`        | `{files: [{id, name, size, uploadedAt, expiresAt, source}]}` |
 | `push`      | `{files: [{id, name, size}]}`                                |
 | `pull`      | `{id, path, size}`                                           |
 | `text send` | `{id, text, createdAt, expiresAt, source}`                   |
 | `text ls`   | `{texts: [{id, text, createdAt, expiresAt, source}]}`        |
+
+`storagi --version --json` prints `{version}`. In `status`, `version` is this CLI's and `shelfVersion` the shelf's, or null when the shelf sent none; without `--json`, `status` prints both when they differ, as `Connected to <url> (shelf 1.4.0, this CLI 1.3.0)`.
 
 Timestamps are ISO 8601 strings. `source` is null for items the owner added and otherwise the name of the agent that added them.
 
@@ -71,6 +78,16 @@ Agents can only list, upload and download files and send and read Text. They can
 
 ## Development
 
+To run the CLI from a checkout instead (its version is then `0.0.0-dev`, which no shelf has, so it warns against a released shelf):
+
+```sh
+npm ci --prefix cli
+npm run build --prefix cli
+npm install -g ./cli
+```
+
+`npm install -g ./cli` links the global `storagi` command to this folder, so keep the checkout and rebuild after pulling changes.
+
 Tests start the real server in-process with a synthetic identity provider and run the CLI as a child process:
 
 ```sh
@@ -79,4 +96,4 @@ npm test --prefix cli
 npm run typecheck --prefix cli
 ```
 
-The tests set `STORAGI_TEST_POLL_MS` to shorten the login poll interval. It is for tests only.
+The tests set `STORAGI_TEST_POLL_MS` to shorten the login poll interval, and `STORAGI_TEST_NPM` to a script that `update` runs with node in place of npm. Both are for tests only.
