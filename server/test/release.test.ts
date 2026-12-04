@@ -140,3 +140,16 @@ test('a shelf without a BUILD_MANIFEST has no version', async () => {
     await f.close();
   }
 });
+
+test('a CRLF BUILD_MANIFEST still gives the bare version', async () => {
+  const f = await fixture(100, {
+    BUILD_MANIFEST: 'TAG=v1.4.0\r\nCOMMIT=' + 'a'.repeat(40) + '\r\n',
+  });
+  try {
+    const started = await post(f, '/api/agent/pairings', { name: 'Dev' });
+    assert.equal(started.status, 201);
+    assert.equal(version(started), '1.4.0');
+  } finally {
+    await f.close();
+  }
+});

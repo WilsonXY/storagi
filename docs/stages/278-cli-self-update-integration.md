@@ -32,6 +32,8 @@ Commits: `a59d66f`, `defb7f9`, `9bf9608`, `6733df2` (round 1 fixes), then the ro
 
 - Shrinkwrap, disproved: a test package depending on `ms@^2.0.0` with `ms` 2.0.0 locked and shrinkwrapped installed `ms` 2.1.3 from both a local tarball and a loopback URL (npm 9.2.0; Antigravity saw the same on npm 10.9.9). The earlier check here, where all 21 versions matched, passed only because the lockfile's versions are currently the newest.
 - Bundling, confirmed: the same package with `ms` 2.0.0 bundled installed 2.0.0 from a loopback URL. A release-style CLI package (real `cli/`, `npm ci`, version set, packed) holds 203 files including 21 bundled runtime packages and no dev dependencies (604 KB); `npm install -g` from a loopback URL added 1 package with no registry fetches, and `storagi --version` printed `1.4.0`.
+- Windows again, with the bundled packages and `npm_config_registry` pointed at a closed loopback port so any registry fetch would fail (npm 11.12.1 in that PowerShell session): installing 1.3.0 and `storagi update` through both shims to 1.4.0 worked, the bundled `tus-js-client` was 4.3.1, and `storagi ls` with no shelf exited 3 with the not-connected message.
+- `server/test/release.test.ts` gains a CRLF `BUILD_MANIFEST` test (round 2 suggestion); server 75/75.
 - `remote-run.sh npm run check` exited 0: server 74/74, web 16/16 files, CLI 16/16, acceptance 11/11, deploy 154/154, typecheck and build.
 - `npx prettier@3.9.10 --check` clean; gitleaks 8.30.1 over `bcef65d..HEAD`: no leaks.
 
