@@ -16,7 +16,7 @@ It is temporary transfer storage, not an archive. Server copies expire after 30 
   - Open link appears for a single HTTP(S) URL; notes containing links can always be copied in full.
   - Inbox shows how many texts are waiting. Bookmark `/#text` to open it directly; your last shelf also survives sign-in.
   - Drafts stay only in the open page: network errors keep them, while reload, sign-out or session expiry clears them.
-- Resting the mouse on an image, video or text file name shows a preview. Images and videos are shrunk by the host's `ffmpeg`, which needs `libwebp` and `libx264`; if that fails, the preview loads the original file.
+- Resting the mouse on (or long-pressing) an image, video or text file name shows a preview. Images and videos are shrunk by the host's `ffmpeg`, which needs `libwebp` and `libx264`; if that fails, the preview loads the original file.
 - Resumable multi-GB uploads (ZIP, MP4 and anything else) over the tus protocol.
 - A 200 GiB storage budget. When it is full, uploads are refused; nothing unexpired is deleted to make room.
 - Repeated filenames are kept as separate files, never overwritten.

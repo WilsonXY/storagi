@@ -12,7 +12,7 @@ node --env-file=.env dist/src/main.js
 
 Copy `.env.example` to a private environment file and fill every required field. `PUBLIC_ORIGIN` must be an exact HTTPS origin without a trailing slash/path. Set `OWNER_GOOGLE_SUB` explicitly before startup. No default credentials or owner auto-enrollment exist. `DATA_DIR` must be an absolute dedicated private directory disjoint from the built web directory; the service user needs write access to that directory. If the app must create it, its parent must also be writable; precreating `/var/lib/storagi` with private service ownership avoids granting access to `/var/lib`. Never point it at existing personal files. Back up or remove this directory only while the service is stopped.
 
-`npm start` runs `dist/src/main.js`; environment must already be exported (systemd EnvironmentFile or Node's `--env-file`). Bind is fixed to `127.0.0.1`, port 8787 by default. Production requires the HTTPS origin, Secure cookies and the fixed callback URI; plain loopback HTTP is for local tests only. SIGTERM closes the service gracefully. Built `../web/dist` is found relative to the package, regardless of cwd. Only the dashboard shell, `/favicon.svg`, flat `/assets/*` and `/cli/storagi.tgz` (below) are public; storage files never share that directory. This package does not expose or configure an HTTPS proxy or host services.
+`npm start` runs `dist/src/main.js`; environment must already be exported (systemd EnvironmentFile or Node's `--env-file`). Bind is fixed to `127.0.0.1`, port 8787 by default. Production requires the HTTPS origin, Secure cookies and the fixed callback URI; plain loopback HTTP is for local tests only. SIGTERM closes the service gracefully. Built `../web/dist` is found relative to the package, regardless of cwd. Only the dashboard shell, the site icons (`/favicon.svg`, `/favicon.ico`, `/favicon-16.png`, `/favicon-32.png`, `/favicon-48.png`, `/apple-touch-icon.png`, `/icon-192.png`, `/icon-512.png`), flat `/assets/*` and `/cli/storagi.tgz` (below) are public; storage files never share that directory. This package does not expose or configure an HTTPS proxy or host services.
 
 ## Owner setup
 
@@ -41,7 +41,7 @@ Every request must carry the configured public `Host` (otherwise 400). Apart fro
 ### Session and sign-in
 
 - `GET /auth/login` starts Google sign-in (302 to Google); an already signed-in browser is redirected home without replacing its session.
-- `GET /auth/callback` finishes it, sets the session cookie and redirects home. A failed or non-owner callback is an error (401, or 429 when the replay ledger below is full).
+- `GET /auth/callback` finishes it, sets the session cookie and redirects home. A failed callback is 401, an account other than the owner is 403, and 429 means the replay ledger below is full.
 - `POST /auth/logout` (CSRF) revokes the session and returns 204.
 - `GET /api/session` returns 200 `{authenticated: true, csrfToken, retentionDays, name, picture}` or 401. `name` and `picture` (each may be null) come from the owner's last Google login (`profile` scope) and are only sent to an owner session; `picture` is only ever a `https://lh3.googleusercontent.com/` URL.
 
@@ -58,7 +58,7 @@ A missing file or upload is 404; an expired one not yet cleaned is 410.
 
 ### Uploads (tus)
 
-`/api/uploads` and `/api/uploads/<uuid>` speak standard tus creation, `PATCH`, `HEAD`, `DELETE` (termination) and `OPTIONS` ([ADR 0002](../docs/adr/0002-tus-resumable-uploads.md)). The session cookie is checked on every request. A known nonnegative safe-integer `Upload-Length` is required; deferred lengths and concatenation are rejected (400) so the whole size can be reserved atomically. The filename is tus metadata (base64-encoded by the client). The creation `Location` is relative to the same origin. tus protocol errors are returned as JSON.
+`/api/uploads` and `/api/uploads/<uuid>` speak standard tus creation, `PATCH`, `HEAD`, `DELETE` (termination) and `OPTIONS` ([ADR 0002](../docs/adr/0002-tus-resumable-uploads.md)). Every request is authenticated: the owner session cookie, or an agent token with `files:write` for everything except `DELETE` (termination), which is owner-only. A known nonnegative safe-integer `Upload-Length` is required; deferred lengths and concatenation are rejected (400) so the whole size can be reserved atomically. The filename is tus metadata (base64-encoded by the client). The creation `Location` is relative to the same origin. tus protocol errors are returned as JSON.
 
 ### Settings and retention
 
@@ -70,7 +70,7 @@ Only an explicit save rewrites live deadlines; startup and rollback do not, and 
 
 ### Text
 
-Text uses the same owner session and same-origin/CSRF checks as files. No text or link is public; the server does not fetch pasted links.
+Text uses the same owner session and same-origin/CSRF checks as files; agent tokens reach `GET` and `POST` (see [Agent access API](#agent-access-api)). No text or link is public; the server does not fetch pasted links.
 
 - `GET /api/texts` returns `{texts: [{id, text, createdAt, expiresAt, source}]}`, newest first. It sends a weak `ETag` that hashes the ordered live IDs and expiry dates, so sends, deletes, expiry and saved deadline changes all invalidate it; a matching `If-None-Match` gets 304 with no body.
 - `POST /api/texts` (CSRF) takes an `application/json` object `{text}` and returns the created item with 201.
@@ -91,7 +91,7 @@ Pairing (public; a request carrying the session cookie gets 400, one carrying a 
 
 Owner session (cookie, plus CSRF and exact Origin for mutations):
 
-- `POST /api/agent/pairings/lookup` `{userCode}` returns 200 `{name, scopes, expiresAt}`; `POST /api/agent/pairings/approve` `{userCode}` returns 200 `{name, scopes}`. Codes are normalised by uppercasing and dropping every other character. Unknown, expired or already approved codes return 404. Approve, in one immediate transaction, returns 409 when 20 live agents are connected; otherwise it creates the agent from the pairing's hash, name and scopes (30 days from approval) and deletes the pairing, so `GET /api/agents` lists it at once.
+- `POST /api/agent/pairings/lookup` `{userCode}` returns 200 `{name, scopes, expiresAt}`; `POST /api/agent/pairings/approve` `{userCode}` returns 200 `{name, scopes}`. Codes are normalised by uppercasing and dropping any character outside that alphabet. Unknown, expired or already approved codes return 404. Approve, in one immediate transaction, returns 409 when 20 live agents are connected; otherwise it creates the agent from the pairing's hash, name and scopes (30 days from approval) and deletes the pairing, so `GET /api/agents` lists it at once.
 - `GET /api/agents` returns `{agents: [{id, name, scopes, createdAt, expiresAt, lastUsedAt}]}`, newest first (`lastUsedAt` may be null), live tokens only. `DELETE /api/agents/<uuid>` disconnects (deletes the token) with 204, or 404.
 
 Bearer (`Authorization: Bearer stgi_<43 base64url>`): tokens live 30 days and are stored only as SHA-256 hashes. Any `Authorization` header makes a request a bearer request. Sending it together with the session cookie is 400. A malformed, unknown, expired or disconnected token is 401 with `WWW-Authenticate: Bearer`. Bearer requests need no CSRF token, but the Host, Origin and cross-site checks still apply. Allowed: `GET /api/files` and `GET /api/files/<uuid>/download` (`files:read`); tus `POST`, `PATCH`, `HEAD` and `OPTIONS` on `/api/uploads` (`files:write`); `GET /api/texts` (`text:read`); `POST /api/texts` (`text:write`). A missing scope or any other route is 403, including every delete, tus termination, previews, download `HEAD`, settings, session, logout, and agent and pairing management. The token is re-checked after body reads and on every tus and file lock, so a disconnect stops the next PATCH. `lastUsedAt` is written only when it is null or more than 60 seconds old.

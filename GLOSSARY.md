@@ -43,7 +43,7 @@ How many days an **Item** stays on the **Shelf**: one value for both **Inbox** a
 _Avoid_: Expiry setting, TTL, lifetime setting
 
 **Expiry**:
-The moment an **Item** stops being available, set by the **Retention policy**. Saving a new policy moves the expiry of every live item; an expired item never comes back.
+The moment an **Item** stops being available, set by the **Retention policy**. Saving a new policy moves the expiry of every live completed file and text (partial uploads keep their own 24-hour rule); an expired item never comes back.
 _Avoid_: TTL
 
 **Cleanup**:

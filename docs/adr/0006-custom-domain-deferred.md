@@ -9,4 +9,4 @@ The owner asked about serving Storagi from a subdomain of their own domain. Funn
 
 ## Evidence
 
-[Custom-domain feasibility](../custom-domain-feasibility.md), [stage 37](../stages/37-custom-domain-coordination.md), [stage 38](../stages/38-custom-domain-research.md), [stage 40](../stages/40-service-and-domain-review.md) (review).
+[Custom-domain feasibility](../custom-domain-feasibility.md), [stage 37](../stages/37-custom-domain-coordination.md), [stage 38](../stages/38-custom-domain-research.md), [stage 43](../stages/43-service-domain-fallback-review.md) (review).
