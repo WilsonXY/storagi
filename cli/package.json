@@ -1,6 +1,6 @@
 {
   "name": "storagi-cli",
-  "version": "0.1.0",
+  "version": "0.0.0-dev",
   "private": true,
   "description": "Command-line access to a Storagi shelf for AI agents",
   "license": "MIT",
