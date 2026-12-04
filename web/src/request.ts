@@ -30,7 +30,7 @@ export function createRequest(config: {
   onLocked: () => void;
   onOffline: (offline: boolean) => void;
   // Requests sent while the page closes use keepalive so they outlive it.
-  keepalive?: () => boolean;
+  keepalive: () => boolean;
 }): Request {
   return async (path, options = {}) => {
     const { method = 'GET', body, headers = {}, signal } = options;
@@ -45,7 +45,7 @@ export function createRequest(config: {
           ...(body === undefined ? {} : { 'Content-Type': 'application/json' }),
         },
         ...(body === undefined ? {} : { body: JSON.stringify(body) }),
-        keepalive: config.keepalive?.() ?? false,
+        keepalive: config.keepalive(),
         ...(signal ? { signal } : {}),
       });
     } catch (error) {
@@ -56,15 +56,14 @@ export function createRequest(config: {
       config.onLocked();
       throw new Error('Your session expired. Sign in again.');
     }
-    if (response.status === 304 && options.notModified) return response;
-    if (!response.ok) {
+    if (!response.ok && !(response.status === 304 && options.notModified)) {
       const reply = await response.json().catch(() => ({}));
       if (offline(response.status)) config.onOffline(true);
       throw Object.assign(
         new Error(
           (response.status === 404 || response.status === 410) && options.gone
             ? options.gone
-            : reply.error ||
+            : reply?.error ||
                 'The host could not complete that request. Please try again.',
         ),
         { status: response.status, body: reply },

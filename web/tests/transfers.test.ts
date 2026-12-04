@@ -94,6 +94,14 @@ test('uploads sequentially with 8 MiB chunks, persisted resume and CSRF on every
     expect(setHeader).toHaveBeenCalledWith('X-CSRF-Token', 'test-csrf');
     expect(xhr.withCredentials).toBe(true);
   }
+  const headSetHeader = vi.fn();
+  await upload.options.onBeforeRequest!({
+    getMethod: () => 'HEAD',
+    getURL: () => '/api/uploads/id',
+    getUnderlyingObject: () => ({ withCredentials: false }),
+    setHeader: headSetHeader,
+  } as never);
+  expect(headSetHeader).not.toHaveBeenCalled();
   upload.options.onSuccess!({} as never);
   await tick();
   expect(mocks.uploads).toHaveLength(2);

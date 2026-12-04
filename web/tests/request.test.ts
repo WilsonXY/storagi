@@ -48,6 +48,18 @@ test('reads send no CSRF token; writes send it, with JSON for a body', async () 
   expect(fetch.mock.calls.at(-1)![1]!.headers).toEqual({
     'X-CSRF-Token': 'token',
   });
+  // A caller's headers never replace the token or the JSON type.
+  const signal = new AbortController().signal;
+  await request('/api/texts', {
+    method: 'POST',
+    body: {},
+    signal,
+    headers: { 'X-CSRF-Token': 'evil', 'Content-Type': 'text/plain' },
+  });
+  expect(fetch.mock.calls.at(-1)![1]).toMatchObject({
+    headers: { 'X-CSRF-Token': 'token', 'Content-Type': 'application/json' },
+    signal,
+  });
   // The same rule the server uses, so tus HEAD requests go without it.
   expect(['GET', 'head', 'OPTIONS'].map(needsCsrf)).toEqual([
     false,
@@ -142,8 +154,13 @@ test('success reports recovery, except for a listing the shared refresh reports 
 test('304 passes through only when the caller asked for it', async () => {
   const notModified = () => new Response(null, { status: 304 });
   let { request, onOffline } = setup(notModified);
-  expect((await request('/api/texts', { notModified: true })).status).toBe(304);
+  expect(
+    (await request('/api/texts', { notModified: true, listing: true })).status,
+  ).toBe(304);
   expect(onOffline).not.toHaveBeenCalled();
+  ({ request, onOffline } = setup(notModified));
+  await request('/api/texts', { notModified: true });
+  expect(onOffline).toHaveBeenCalledWith(false);
   ({ request } = setup(notModified));
   expect(await failure(request('/api/texts'))).toMatchObject({ status: 304 });
 });
