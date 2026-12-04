@@ -460,7 +460,8 @@ export async function createApp(config: Config, options: AppOptions = {}) {
         path.join(releaseDir, 'cli', 'storagi.tgz'),
         'r',
       ).catch((error) => {
-        if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
+        const code = (error as NodeJS.ErrnoException).code;
+        if (code !== 'ENOENT' && code !== 'ENOTDIR') throw error;
         throw new HttpError(404, 'Not found');
       });
       try {

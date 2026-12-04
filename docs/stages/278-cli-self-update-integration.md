@@ -19,17 +19,19 @@ On the owner's Windows desktop (Node 24, npm 12), in a temporary npm prefix and 
 
 ## Changes (review fixes)
 
-- `scripts/deploy.sh`: packs the CLI only when the tag has `cli/`, so rolling back by deploying an older tag (all existing tags `v1.0.0`–`v1.1.0` predate the CLI) works again. Runs `npm shrinkwrap` before `npm pack`, and `cli/package.json` lists `npm-shrinkwrap.json` in `files`, because `npm pack` leaves it out otherwise; the package now pins its dependencies to the lockfile the release was tested with.
-- `scripts/deploy.test.ts`: the fixture gains a tag `v0.9.0` from before the CLI (no `cli/`, a `verify-release.sh` that doesn't hash one); the main deploy test rolls back to it, and checks that the package contains `npm-shrinkwrap.json`. The shrinkwrap assertion failed before `files` listed the file.
-- `server/src/app.ts`: only a missing package file (`ENOENT`) is 404; other open errors are rethrown, and a non-file is 404 before any header is sent. The manifest tag regex stops at `\r`.
+- `scripts/deploy.sh`: packs the CLI only when the tag has `cli/`, so rolling back by deploying an older tag (all existing tags `v1.0.0`–`v1.1.0` predate the CLI) works again. The package bundles its dependencies (`bundleDependencies: ["tus-js-client"]` in `cli/package.json`; the lockfile only gains `inBundle` markers), so `npm pack` copies `tus-js-client` and its 20 runtime dependencies from the build's lockfile install into the package. Installing it fetches nothing from the registry, and the bundled code is covered by the release hash. A first attempt with `npm-shrinkwrap.json` (commit `a59d66f`) didn't work: round 2 showed that npm ignores a shrinkwrap inside a tarball installed by path or URL (below).
+- `scripts/deploy.test.ts`: the fixture gains a tag `v0.9.0` from before the CLI (no `cli/`, a `verify-release.sh` that doesn't hash one); the main deploy test rolls back to it, and checks that the package contains the bundled `node_modules/tus-js-client`.
+- `server/src/app.ts`: only a missing package file (`ENOENT`, or `ENOTDIR` when `cli` isn't a folder) is 404; other open errors are rethrown, and a non-file is 404 before any header is sent. The manifest tag regex stops at `\r`.
+- `cli/test/cli.test.ts`: the `update` test is skipped on Windows, where `update` runs the npm beside `node.exe` rather than the fake one on `PATH`.
 - `cli/src/storagi.ts`: the shelf version is cleaned (control characters and whitespace removed) before it is compared, warned about or returned, and an empty result counts as no version. `STORAGI_TEST_NPM` is gone; the test puts a fake `npm` first on `PATH`.
-- Docs: the CLI README notes the pinned dependencies and that Volta-style Node managers should run the install command themselves; `docs/system-service.md` describes the shrinkwrap and tags without a CLI; `server/README.md` the non-file 404.
+- Docs: the CLI README notes the bundled dependencies and that Volta-style Node managers should run the install command themselves; `docs/system-service.md` describes the bundled dependencies and tags without a CLI; `server/README.md` the non-file 404.
 
-Commits: `a59d66f`, `defb7f9`, `9bf9608`, `6733df2`.
+Commits: `a59d66f`, `defb7f9`, `9bf9608`, `6733df2` (round 1 fixes), then the round 2 fixes after `bce8378`.
 
 ## Verification
 
-- Installed a release-style package (version set, shrinkwrapped, packed from the real `cli/`) into a temporary prefix with real npm: `storagi --version` printed `1.4.0`, and all 21 locked runtime dependencies were installed at exactly the lockfile's versions.
+- Shrinkwrap, disproved: a test package depending on `ms@^2.0.0` with `ms` 2.0.0 locked and shrinkwrapped installed `ms` 2.1.3 from both a local tarball and a loopback URL (npm 9.2.0; Antigravity saw the same on npm 10.9.9). The earlier check here, where all 21 versions matched, passed only because the lockfile's versions are currently the newest.
+- Bundling, confirmed: the same package with `ms` 2.0.0 bundled installed 2.0.0 from a loopback URL. A release-style CLI package (real `cli/`, `npm ci`, version set, packed) holds 203 files including 21 bundled runtime packages and no dev dependencies (604 KB); `npm install -g` from a loopback URL added 1 package with no registry fetches, and `storagi --version` printed `1.4.0`.
 - `remote-run.sh npm run check` exited 0: server 74/74, web 16/16 files, CLI 16/16, acceptance 11/11, deploy 154/154, typecheck and build.
 - `npx prettier@3.9.10 --check` clean; gitleaks 8.30.1 over `bcef65d..HEAD`: no leaks.
 
@@ -39,8 +41,8 @@ Commits: `a59d66f`, `defb7f9`, `9bf9608`, `6733df2`.
 - Tests for the spawn-error path and the pairing error statuses' header (OpenCode): the code paths are simple and were read by all three reviewers; a missing-npm test would need a `PATH` without npm but with node, which isn't portable across CI images.
 - `status` reading the version twice (OpenCode): harmless, the warning is once per run.
 - Allowing cross-site requests to the package route (Opus): kept stricter; npm sends no Origin or `Sec-Fetch-Site`.
-- `--ignore-scripts` on `update` (Antigravity): the shrinkwrap already pins every dependency with its integrity hash.
+- `--ignore-scripts` on `update` (Antigravity): with bundled dependencies nothing is fetched at install time, and none of the 21 bundled packages has an install script.
 
 ## Handoff
 
-Round 2 re-check of `6733df2` and later (stage 279), then the PR stacked on PR #50.
+Round 3 re-check of the round 2 fixes (stage 279), then the PR stacked on PR #50.

@@ -16,7 +16,7 @@ Each shelf serves its own matching CLI. With Node 22 or newer:
 npm install -g https://your-storagi.example/cli/storagi.tgz
 ```
 
-The download needs no sign-in. The package pins its dependencies to the versions the release was tested with. The CLI's version is the shelf's release tag without the `v` (shelf `v1.4.0` serves `storagi` 1.4.0); `storagi --version` prints it.
+The download needs no sign-in. The package bundles its dependencies at the versions the release was tested with, so installing it fetches nothing else. The CLI's version is the shelf's release tag without the `v` (shelf `v1.4.0` serves `storagi` 1.4.0); `storagi --version` prints it.
 
 ## Update
 

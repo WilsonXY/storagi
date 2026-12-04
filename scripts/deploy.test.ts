@@ -116,7 +116,7 @@ before(() => {
     [
       'mkdir -p server/dist/src server/node_modules/better-sqlite3 server/node_modules/.bin web/dist web/node_modules/vite node_modules/prettier',
       // Tags from before the CLI have no cli/.
-      'if [ -f cli/package.json ]; then mkdir -p cli/dist cli/node_modules/tus-js-client && echo "console.log(2)" > cli/dist/storagi.js && echo dev > cli/node_modules/tus-js-client/index.js; fi',
+      'if [ -f cli/package.json ]; then mkdir -p cli/dist cli/node_modules/tus-js-client && echo "console.log(2)" > cli/dist/storagi.js && echo dev > cli/node_modules/tus-js-client/index.js && echo \'{"name":"tus-js-client","version":"1.0.0"}\' > cli/node_modules/tus-js-client/package.json; fi',
       'echo "console.log(1)" > server/dist/src/main.js',
       'cp server/src/config.js server/dist/src/config.js',
       'echo "module.exports = class { prepare() { return { get: () => 1 }; } };" > server/node_modules/better-sqlite3/index.js',
@@ -164,11 +164,7 @@ before(() => {
   sh(src, `git commit -qam good && git tag v0.9.0`);
   write(
     `${src}/cli/package.json`,
-    '{"name":"storagi-cli","version":"0.0.0-dev","files":["dist","npm-shrinkwrap.json"],"bin":{"storagi":"dist/storagi.js"}}\n',
-  );
-  write(
-    `${src}/cli/package-lock.json`,
-    '{"name":"storagi-cli","version":"0.0.0-dev","lockfileVersion":3,"requires":true,"packages":{"":{"name":"storagi-cli","version":"0.0.0-dev"}}}\n',
+    '{"name":"storagi-cli","version":"0.0.0-dev","files":["dist"],"bin":{"storagi":"dist/storagi.js"},"dependencies":{"tus-js-client":"1.0.0"},"bundleDependencies":["tus-js-client"]}\n',
   );
   write(`${src}/scripts/verify-release.sh`, verify, 0o755);
   sh(
@@ -635,8 +631,8 @@ test(
     );
     const packed = sh(f.dir, `tar -tzf '${release}/cli/storagi.tgz'`);
     assert.match(packed, /^package\/dist\/storagi\.js$/m);
-    // Its dependencies are pinned by a shrinkwrap made from the lockfile.
-    assert.match(packed, /^package\/npm-shrinkwrap\.json$/m);
+    // Its dependencies are bundled from the build's install, not fetched at install time.
+    assert.match(packed, /^package\/node_modules\/tus-js-client\/index\.js$/m);
     assert.equal(
       JSON.parse(readFileSync(`${f.clone}/cli/package.json`, 'utf8')).version,
       '0.0.0-dev',

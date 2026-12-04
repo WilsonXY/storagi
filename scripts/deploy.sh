@@ -42,9 +42,9 @@ git -C "$repo" archive "$commit" | tar -x -C "$staging"
 (cd "$staging/server" && npm prune --omit=dev)
 rm -rf "$staging/node_modules" "$staging/web/node_modules"
 # The shelf serves its own CLI, versioned as the tag, at /cli/storagi.tgz; nothing else in cli/ ships.
-# The shrinkwrap pins its dependencies to the checked lockfile. Tags from before the CLI have no cli/.
+# Its dependencies are bundled from the lockfile install, so agents install exactly what was tested. Tags without cli/ ship none.
 if [[ -d $staging/cli ]]; then
-  (cd "$staging/cli" && npm pkg set "version=${tag#v}" && npm shrinkwrap --silent && npm pack --silent --pack-destination .. >/dev/null)
+  (cd "$staging/cli" && npm pkg set "version=${tag#v}" && npm pack --silent --pack-destination .. >/dev/null)
   rm -rf "$staging/cli"
   mkdir "$staging/cli"
   mv "$staging/storagi-cli-${tag#v}.tgz" "$staging/cli/storagi.tgz"

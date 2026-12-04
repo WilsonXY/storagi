@@ -614,56 +614,63 @@ test('a shelf with the same version does not warn', async () => {
   }
 });
 
-test('update installs the package from the shelf with npm, passing its exit status through', async () => {
-  // A fake npm first on PATH prints its arguments and exits with $FAKE_NPM_EXIT.
-  const bin = path.join(dir, 'fake-bin');
-  await mkdir(bin, { recursive: true });
-  await writeFile(
-    path.join(bin, 'npm'),
-    '#!/usr/bin/env node\n' +
-      'console.log(JSON.stringify(process.argv.slice(2)));\n' +
-      'console.error("npm says hi");\n' +
-      'process.exitCode = Number(process.env.FAKE_NPM_EXIT || 0);\n',
-    { mode: 0o755 },
-  );
-  const PATH = bin + path.delimiter + process.env.PATH;
-  const { env } = await home();
-  const shelf = 'https://shelf.example';
-  const update = (extra: Record<string, string>, args = ['update']) =>
-    run(args, { env: { ...env, PATH, ...extra } });
-  let result = await update({ STORAGI_URL: shelf + '/some/path?x=1' });
-  assert.equal(result.code, 0, result.stderr);
-  assert.deepEqual(JSON.parse(result.stdout), [
-    'install',
-    '-g',
-    shelf + '/cli/storagi.tgz',
-  ]);
-  assert.match(result.stderr, /npm says hi/);
-  result = await update({ STORAGI_URL: shelf, FAKE_NPM_EXIT: '7' });
-  assert.equal(result.code, 7);
-  // The saved URL works without a token being needed.
-  const { env: saved, file } = await home();
-  await mkdir(path.dirname(file), { recursive: true });
-  await writeFile(file, JSON.stringify({ url: shelf }));
-  result = await run(['update'], {
-    env: { ...saved, PATH },
-  });
-  assert.equal(result.code, 0, result.stderr);
-  assert.deepEqual(JSON.parse(result.stdout)[2], shelf + '/cli/storagi.tgz');
-  // No URL, an unsafe URL, --json or arguments are refused before npm runs.
-  result = await update({});
-  assert.equal(result.code, 3);
-  assert.match(result.stderr, /storagi login/);
-  for (const [extra, args] of [
-    [{ STORAGI_URL: 'http://example.com' }, ['update']],
-    [{ STORAGI_URL: shelf }, ['update', '--json']],
-    [{ STORAGI_URL: shelf }, ['update', 'now']],
-  ] as const) {
-    result = await update(extra, [...args]);
-    assert.equal(result.code, 2, args.join(' ') + ': ' + result.stderr);
-    assert.equal(result.stdout, '');
-  }
-});
+test(
+  'update installs the package from the shelf with npm, passing its exit status through',
+  {
+    // On Windows update runs the npm beside node.exe, not the fake one on PATH.
+    skip: process.platform === 'win32',
+  },
+  async () => {
+    // A fake npm first on PATH prints its arguments and exits with $FAKE_NPM_EXIT.
+    const bin = path.join(dir, 'fake-bin');
+    await mkdir(bin, { recursive: true });
+    await writeFile(
+      path.join(bin, 'npm'),
+      '#!/usr/bin/env node\n' +
+        'console.log(JSON.stringify(process.argv.slice(2)));\n' +
+        'console.error("npm says hi");\n' +
+        'process.exitCode = Number(process.env.FAKE_NPM_EXIT || 0);\n',
+      { mode: 0o755 },
+    );
+    const PATH = bin + path.delimiter + process.env.PATH;
+    const { env } = await home();
+    const shelf = 'https://shelf.example';
+    const update = (extra: Record<string, string>, args = ['update']) =>
+      run(args, { env: { ...env, PATH, ...extra } });
+    let result = await update({ STORAGI_URL: shelf + '/some/path?x=1' });
+    assert.equal(result.code, 0, result.stderr);
+    assert.deepEqual(JSON.parse(result.stdout), [
+      'install',
+      '-g',
+      shelf + '/cli/storagi.tgz',
+    ]);
+    assert.match(result.stderr, /npm says hi/);
+    result = await update({ STORAGI_URL: shelf, FAKE_NPM_EXIT: '7' });
+    assert.equal(result.code, 7);
+    // The saved URL works without a token being needed.
+    const { env: saved, file } = await home();
+    await mkdir(path.dirname(file), { recursive: true });
+    await writeFile(file, JSON.stringify({ url: shelf }));
+    result = await run(['update'], {
+      env: { ...saved, PATH },
+    });
+    assert.equal(result.code, 0, result.stderr);
+    assert.deepEqual(JSON.parse(result.stdout)[2], shelf + '/cli/storagi.tgz');
+    // No URL, an unsafe URL, --json or arguments are refused before npm runs.
+    result = await update({});
+    assert.equal(result.code, 3);
+    assert.match(result.stderr, /storagi login/);
+    for (const [extra, args] of [
+      [{ STORAGI_URL: 'http://example.com' }, ['update']],
+      [{ STORAGI_URL: shelf }, ['update', '--json']],
+      [{ STORAGI_URL: shelf }, ['update', 'now']],
+    ] as const) {
+      result = await update(extra, [...args]);
+      assert.equal(result.code, 2, args.join(' ') + ': ' + result.stderr);
+      assert.equal(result.stdout, '');
+    }
+  },
+);
 
 test('no output ever contains a token or device secret', () => {
   assert.ok(tokens.size >= 4);

@@ -12,8 +12,7 @@
     "storagi": "dist/storagi.js"
   },
   "files": [
-    "dist",
-    "npm-shrinkwrap.json"
+    "dist"
   ],
   "scripts": {
     "test": "../server/node_modules/.bin/tsx --test test/*.test.ts",
@@ -23,6 +22,9 @@
   "dependencies": {
     "tus-js-client": "4.3.1"
   },
+  "bundleDependencies": [
+    "tus-js-client"
+  ],
   "devDependencies": {
     "typescript": "7.0.2",
     "@types/node": "22.20.5"
