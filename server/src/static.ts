@@ -13,6 +13,8 @@ const packageDir = fileURLToPath(
   ),
 );
 export const defaultWebDir = path.resolve(packageDir, '../web/dist');
+// The release root: BUILD_MANIFEST and cli/storagi.tgz, both written by scripts/deploy.sh.
+export const defaultReleaseDir = path.resolve(packageDir, '..');
 export async function serveShell(
   req: http.IncomingMessage,
   res: http.ServerResponse,
