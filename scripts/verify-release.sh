@@ -8,7 +8,7 @@ die() { echo "verify-release: $*" >&2; exit 1; }
 # One sha256 over sorted relative paths with file hashes, and symlinks by target.
 # Every symlink must resolve inside the release: content behind an outside or dangling link is not hashed.
 content_hash() {
-  local paths=(server/dist server/node_modules server/package.json server/package-lock.json web/dist) p top
+  local paths=(server/dist server/node_modules server/package.json server/package-lock.json web/dist cli/storagi.tgz) p top
   for p in "${paths[@]}"; do [[ -e $p ]] || die "missing $p"; done
   top=$(pwd -P)
   while IFS= read -r -d '' p; do

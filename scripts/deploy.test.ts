@@ -114,7 +114,9 @@ before(() => {
   write(
     `${src}/build.sh`,
     [
-      'mkdir -p server/dist/src server/node_modules/better-sqlite3 server/node_modules/.bin web/dist web/node_modules/vite node_modules/prettier',
+      'mkdir -p server/dist/src server/node_modules/better-sqlite3 server/node_modules/.bin web/dist web/node_modules/vite node_modules/prettier cli/dist cli/node_modules/tus-js-client',
+      'echo "console.log(2)" > cli/dist/storagi.js',
+      'echo dev > cli/node_modules/tus-js-client/index.js',
       'echo "console.log(1)" > server/dist/src/main.js',
       'cp server/src/config.js server/dist/src/config.js',
       'echo "module.exports = class { prepare() { return { get: () => 1 }; } };" > server/node_modules/better-sqlite3/index.js',
@@ -132,6 +134,10 @@ before(() => {
   );
   write(`${src}/server/src/config.js`, configJs);
   write(`${src}/server/package-lock.json`, '{"lockfileVersion":3}\n');
+  write(
+    `${src}/cli/package.json`,
+    '{"name":"storagi-cli","version":"0.0.0-dev","files":["dist"],"bin":{"storagi":"dist/storagi.js"}}\n',
+  );
   for (const s of ['deploy.sh', 'storagi-promote', 'verify-release.sh'])
     write(
       `${src}/scripts/${s}`,
@@ -603,6 +609,25 @@ test(
       lstatSync(`${release}/server/node_modules/.bin/fake`).isSymbolicLink(),
     );
     assert.ok(!existsSync(`${release}/web/node_modules`));
+    // The CLI is packed, versioned as the tag, and is all that is left of cli/; the checkout keeps its dev version.
+    assert.deepEqual(readdirSync(`${release}/cli`), ['storagi.tgz']);
+    assert.equal(
+      JSON.parse(
+        sh(
+          f.dir,
+          `tar -xzOf '${release}/cli/storagi.tgz' package/package.json`,
+        ),
+      ).version,
+      '1.1.0',
+    );
+    assert.match(
+      sh(f.dir, `tar -tzf '${release}/cli/storagi.tgz'`),
+      /^package\/dist\/storagi\.js$/m,
+    );
+    assert.equal(
+      JSON.parse(readFileSync(`${f.clone}/cli/package.json`, 'utf8')).version,
+      '0.0.0-dev',
+    );
     assert.ok(!existsSync(`${release}/node_modules`));
     assert.equal(f.serviceCwd(), `${release}/server`);
     assert.match(f.log('prestart.log'), /verify-release: v1\.1\.0 .* ok/);
@@ -674,6 +699,16 @@ test(
     let bad = f.verify(tampered);
     assert.notEqual(bad.status, 0);
     assert.match(bad.stderr, /CONTENT_SHA256/);
+    const repacked = copy('repacked');
+    writeFileSync(`${repacked}/cli/storagi.tgz`, 'evil\n');
+    bad = f.verify(release, repacked);
+    assert.notEqual(bad.status, 0);
+    assert.match(bad.stderr, /CONTENT_SHA256/);
+    const unpacked = copy('unpacked');
+    unlinkSync(`${unpacked}/cli/storagi.tgz`);
+    bad = f.verify(release, unpacked);
+    assert.notEqual(bad.status, 0);
+    assert.match(bad.stderr, /missing cli\/storagi\.tgz/);
     const relink = (label: string, target: string) => {
       const c = copy(label);
       unlinkSync(`${c}/server/node_modules/.bin/fake`);
