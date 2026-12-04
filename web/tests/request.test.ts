@@ -131,6 +131,12 @@ test('no answer and server failures are offline; a full shelf (507) is not', asy
     status: 507,
   });
   expect(onOffline).not.toHaveBeenCalled();
+  // A JSON null body (from a proxy, say) still gives the status.
+  ({ request } = setup(() => Response.json(null, { status: 502 })));
+  expect(await failure(request('/api/files'))).toMatchObject({
+    message: 'The host could not complete that request. Please try again.',
+    status: 502,
+  });
   expect([0, undefined, 500, 503, 507, 413, 404].map(offline)).toEqual([
     true,
     true,
