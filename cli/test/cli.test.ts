@@ -615,18 +615,22 @@ test('a shelf with the same version does not warn', async () => {
 });
 
 test('update installs the package from the shelf with npm, passing its exit status through', async () => {
-  // STORAGI_TEST_NPM stands in for npm: it prints its arguments and exits with $FAKE_NPM_EXIT.
-  const npm = path.join(dir, 'fake-npm.mjs');
+  // A fake npm first on PATH prints its arguments and exits with $FAKE_NPM_EXIT.
+  const bin = path.join(dir, 'fake-bin');
+  await mkdir(bin, { recursive: true });
   await writeFile(
-    npm,
-    'console.log(JSON.stringify(process.argv.slice(2)));\n' +
+    path.join(bin, 'npm'),
+    '#!/usr/bin/env node\n' +
+      'console.log(JSON.stringify(process.argv.slice(2)));\n' +
       'console.error("npm says hi");\n' +
       'process.exitCode = Number(process.env.FAKE_NPM_EXIT || 0);\n',
+    { mode: 0o755 },
   );
+  const PATH = bin + path.delimiter + process.env.PATH;
   const { env } = await home();
   const shelf = 'https://shelf.example';
   const update = (extra: Record<string, string>, args = ['update']) =>
-    run(args, { env: { ...env, STORAGI_TEST_NPM: npm, ...extra } });
+    run(args, { env: { ...env, PATH, ...extra } });
   let result = await update({ STORAGI_URL: shelf + '/some/path?x=1' });
   assert.equal(result.code, 0, result.stderr);
   assert.deepEqual(JSON.parse(result.stdout), [
@@ -642,7 +646,7 @@ test('update installs the package from the shelf with npm, passing its exit stat
   await mkdir(path.dirname(file), { recursive: true });
   await writeFile(file, JSON.stringify({ url: shelf }));
   result = await run(['update'], {
-    env: { ...saved, STORAGI_TEST_NPM: npm },
+    env: { ...saved, PATH },
   });
   assert.equal(result.code, 0, result.stderr);
   assert.deepEqual(JSON.parse(result.stdout)[2], shelf + '/cli/storagi.tgz');

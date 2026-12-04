@@ -104,14 +104,15 @@ const VERSION: string = JSON.parse(
 ).version;
 let warned = false;
 // Called with each response's Storagi-Version header; warns once per run when the shelf differs.
-function shelfVersion(version: string | null | undefined) {
+function shelfVersion(raw: string | null | undefined) {
+  const version = clean(raw ?? '').replace(/\s/g, '') || null;
   if (version && version !== VERSION && !warned) {
     warned = true;
     say(
-      `storagi: this shelf has storagi ${clean(version)} (you have ${VERSION}). Run: storagi update`,
+      `storagi: this shelf has storagi ${version} (you have ${VERSION}). Run: storagi update`,
     );
   }
-  return version ? clean(version) : null;
+  return version;
 }
 
 function configPath() {
@@ -404,11 +405,8 @@ async function update() {
   const raw = process.env.STORAGI_URL || (await saved()).url;
   if (!raw) throw new Exit(3, NOT_CONNECTED);
   const args = ['install', '-g', origin(raw) + '/cli/storagi.tgz'];
-  // STORAGI_TEST_NPM is for tests only: a script run with node in place of npm.
   let command = 'npm';
-  if (process.env.STORAGI_TEST_NPM)
-    ((command = process.execPath), args.unshift(process.env.STORAGI_TEST_NPM));
-  else if (process.platform === 'win32') {
+  if (process.platform === 'win32') {
     // npm is npm.cmd here, which Node only starts through a shell. Run the npm that ships with
     // this node.exe directly instead, so nothing is parsed by cmd.exe.
     const cli = path.join(
