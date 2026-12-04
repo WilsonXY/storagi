@@ -715,6 +715,10 @@ dialog.paste-confirm::backdrop {
 .retention-trigger[aria-expanded='true'] {
   background: var(--active);
 }
+/* open, the connect button stays pressable (to close) but reads as done */
+.agent-connect[aria-expanded='true'] {
+  opacity: 0.45;
+}
 .retention-options {
   animation: none;
   top: calc(100% + 8px);
@@ -752,22 +756,23 @@ dialog.paste-confirm::backdrop {
 .retention-options [aria-selected='false'] .i {
   visibility: hidden;
 }
-#retention-save {
+/* the square save tick (retention, agent code): faded until ready, spinner, green flash */
+.save-tick {
   position: relative;
   overflow: hidden;
   width: var(--control-height);
   padding: 0;
 }
-#retention-save:disabled {
+.save-tick:disabled {
   cursor: default;
 }
-#retention-save:disabled:hover {
+.save-tick:disabled:hover {
   background: var(--primary);
 }
-#retention-save:disabled:not([aria-busy='true']):not(.is-saved) {
+.save-tick:disabled:not([aria-busy='true']):not(.is-saved) {
   opacity: 0.45;
 }
-#retention-save::before {
+.save-tick::before {
   content: '';
   position: absolute;
   inset: 0;
@@ -776,17 +781,17 @@ dialog.paste-confirm::backdrop {
   opacity: 0;
   pointer-events: none;
 }
-#retention-save .i,
-#retention-save .spin {
+.save-tick .i,
+.save-tick .spin {
   position: relative;
 }
-#retention-save.is-saved {
-  animation: retention-saved 900ms ease-in-out both;
+.save-tick.is-saved {
+  animation: tick-saved 900ms ease-in-out both;
 }
-#retention-save.is-saved::before {
-  animation: retention-saved-color 900ms ease-in-out both;
+.save-tick.is-saved::before {
+  animation: tick-saved-color 900ms ease-in-out both;
 }
-@keyframes retention-saved {
+@keyframes tick-saved {
   0%,
   100% {
     opacity: 0.45;
@@ -795,7 +800,7 @@ dialog.paste-confirm::backdrop {
     opacity: 1;
   }
 }
-@keyframes retention-saved-color {
+@keyframes tick-saved-color {
   0%,
   100% {
     opacity: 0;
@@ -804,26 +809,179 @@ dialog.paste-confirm::backdrop {
     opacity: 1;
   }
 }
-#retention-confirm {
+.set-confirm {
   padding: 20px;
 }
-#retention-confirm .cp-title {
+.set-confirm .cp-title {
   padding: 0;
   font-size: 15px;
 }
-#retention-confirm .cp-note {
+.set-confirm .cp-note {
   margin-top: 8px;
   font-size: 13px;
   line-height: 1.5;
 }
-#retention-confirm .cp-actions {
+.set-confirm .cp-actions {
   margin-top: 18px;
   gap: 8px;
+}
+/* What an agent asks for, as a scannable table instead of a sentence. */
+.agent-perms {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  gap: 8px 16px;
+  margin: 14px 0 0;
+  padding: 12px 14px;
+  border-radius: var(--radius-card);
+  box-shadow: inset 0 0 0 1px var(--border);
+  font-size: 13.5px;
+}
+.agent-perms dt {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-weight: 500;
+}
+.agent-perms dt .i {
+  width: 14px;
+  height: 14px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.8;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+.agent-perms .yes {
+  color: var(--positive);
+}
+.agent-perms .no {
+  color: var(--negative);
+}
+.agent-perms dd {
+  margin: 0;
+  color: var(--text);
+}
+.agent-perms .no + dd {
+  color: var(--muted);
 }
 .set-text p {
   margin-top: 4px;
   font-size: 13px;
   max-width: 52ch;
+}
+.set-divider {
+  height: 1px;
+  margin: 8px 0;
+  border: 0;
+}
+/* the rule spans the whole main column, like the top bar's */
+.set-divider::after {
+  content: '';
+  position: absolute;
+  left: 0;
+  right: 0;
+  border-top: 1px solid var(--rule);
+}
+.app[data-view='settings'] .body {
+  position: relative;
+}
+.agents-row {
+  flex-wrap: wrap;
+  row-gap: 12px;
+  padding-bottom: 12px;
+}
+.agents-row .set-text {
+  flex: 1 1 260px;
+}
+.agents-foot {
+  flex-basis: 100%;
+  display: flex;
+  flex-direction: row-reverse;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 12px;
+}
+.agent-pair {
+  display: flex;
+  gap: 8px;
+}
+.agent-code {
+  width: 180px;
+  min-width: 0;
+  height: var(--control-height);
+  padding: 0 12px;
+  border: 0;
+  border-radius: var(--radius-control);
+  background: var(--control);
+  color: var(--text);
+  font-size: 13px;
+  text-transform: uppercase;
+}
+.agent-code::placeholder {
+  color: var(--faint);
+  font-family: var(--font);
+  text-transform: none;
+}
+.agents-toggle {
+  margin-right: auto;
+  margin-left: -10px;
+  gap: 4px;
+}
+.agents-toggle .i {
+  width: 12px;
+  height: 12px;
+  transition: transform 0.15s;
+}
+.agents-toggle[aria-expanded='true'] .i {
+  transform: rotate(90deg);
+}
+/* the list continues the card: same width, one rounded shape */
+.agents-row.has-panel {
+  border-bottom-left-radius: 0;
+  border-bottom-right-radius: 0;
+}
+.agents-panel {
+  padding: 4px 20px;
+  border-radius: 0 0 var(--radius-card) var(--radius-card);
+  background: var(--surface);
+  /* no top edge: the card's lower border separates them */
+  box-shadow:
+    inset 1px 0 var(--border),
+    inset -1px 0 var(--border),
+    inset 0 -1px var(--border);
+  font-size: 13px;
+}
+.agents-panel li {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  min-height: 44px;
+  color: var(--muted);
+}
+.agents-panel li + li {
+  border-top: 1px solid var(--rule);
+}
+.agents-panel li span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.agents-panel b {
+  font-weight: 500;
+  color: var(--text);
+}
+.agents-panel #agents-empty {
+  padding: 12px 0;
+}
+@media (max-width: 640px) {
+  .agent-pair {
+    flex: 1 1 100%;
+  }
+  .agent-code {
+    flex: 1;
+    font-size: 16px;
+  }
 }
 .switch {
   position: relative;

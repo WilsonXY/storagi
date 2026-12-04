@@ -48,7 +48,13 @@ export class Transfers extends FileStore {
       );
     if (file.size === undefined)
       throw new HttpError(400, 'Known Upload-Length required');
-    this.storage.reserve(file.id, name, file.size);
+    // `source` is set by the server's onUploadCreate hook, never by the client.
+    this.storage.reserve(
+      file.id,
+      name,
+      file.size,
+      file.metadata?.source ?? null,
+    );
     try {
       const created = await super.create(file);
       if (file.size === 0) this.storage.complete(file.id);

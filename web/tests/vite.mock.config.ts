@@ -22,6 +22,10 @@ let failure = 0;
 let resumeAuthFailure = 0;
 const uploadRequests: { method: string; path: string; offset?: string }[] = [];
 let files: Copy[] = [];
+type Agent = { id: string; name: string; lastUsedAt: string | null };
+let agents: Agent[] = [];
+// The one synthetic pairing code the preview accepts.
+const pairing = { userCode: 'BCDFGHJK', name: 'desk Codex' };
 const partials = new Map<string, Partial>();
 function reset() {
   offline = false;
@@ -31,6 +35,14 @@ function reset() {
   resumeAuthFailure = 0;
   partials.clear();
   uploadRequests.length = 0;
+  agents = [
+    {
+      id: 'agent-1',
+      name: 'laptop Claude',
+      lastUsedAt: new Date(Date.now() - 2 * 60000).toISOString(),
+    },
+    { id: 'agent-2', name: 'build box', lastUsedAt: null },
+  ];
   files = [
     ['studio-walkthrough.mp4', 2.4 * GiB],
     ['project-assets.zip', 0.82 * GiB],
@@ -153,6 +165,32 @@ async function handle(
           '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 28 28"><rect width="28" height="28" fill="#2f7d6d"/><text x="14" y="19" font-size="13" text-anchor="middle" fill="#fff">SO</text></svg>',
         ),
     });
+  if (path === '/api/agents' && method === 'GET')
+    return send(response, 200, { agents });
+  const agentMatch = path.match(/^\/api\/agents\/([^/]+)$/);
+  if (agentMatch && method === 'DELETE') {
+    const before = agents.length;
+    agents = agents.filter((agent) => agent.id !== agentMatch[1]);
+    return send(response, agents.length < before ? 204 : 404);
+  }
+  if (
+    (path === '/api/agent/pairings/lookup' ||
+      path === '/api/agent/pairings/approve') &&
+    method === 'POST'
+  ) {
+    const { userCode } = JSON.parse((await body(request)).toString());
+    if (userCode !== pairing.userCode)
+      return send(response, 404, { error: 'Unknown or expired code.' });
+    const scopes = ['files:read', 'files:write', 'text:read', 'text:write'];
+    if (path.endsWith('/lookup'))
+      return send(response, 200, {
+        name: pairing.name,
+        scopes,
+        expiresAt: new Date(Date.now() + 600000).toISOString(),
+      });
+    agents.unshift({ id: randomUUID(), name: pairing.name, lastUsedAt: null });
+    return send(response, 200, { name: pairing.name, scopes });
+  }
   if (path === '/api/files')
     return send(response, 200, {
       files: files.map(({ data: _data, ...file }) => file),

@@ -10,6 +10,7 @@ export type TextRow = {
   text: string;
   createdAt: number;
   expiresAt: number;
+  source: string | null;
 };
 export class HttpError extends Error {
   constructor(
@@ -26,6 +27,7 @@ export type FileRow = {
   uploadedAt: number | null;
   expiresAt: number;
   lastActivity: number;
+  source: string | null;
 };
 export class Storage {
   readonly db: Database.Database;
@@ -61,7 +63,17 @@ export class Storage {
    INSERT OR IGNORE INTO settings VALUES ('retentionDays',30);
    CREATE TABLE IF NOT EXISTS flow_replays (hash TEXT PRIMARY KEY,expiresAt INTEGER NOT NULL);
    CREATE TABLE IF NOT EXISTS texts (id TEXT PRIMARY KEY,text TEXT NOT NULL,createdAt INTEGER NOT NULL,expiresAt INTEGER NOT NULL);
+   CREATE TABLE IF NOT EXISTS agent_pairings (hash TEXT PRIMARY KEY,userCode TEXT UNIQUE NOT NULL,name TEXT NOT NULL,scopes TEXT NOT NULL,createdAt INTEGER NOT NULL,expiresAt INTEGER NOT NULL);
+   CREATE TABLE IF NOT EXISTS agent_tokens (hash TEXT PRIMARY KEY,id TEXT UNIQUE NOT NULL,name TEXT NOT NULL,scopes TEXT NOT NULL,createdAt INTEGER NOT NULL,expiresAt INTEGER NOT NULL,lastUsedAt INTEGER);
    DROP TABLE IF EXISTS flows;`);
+    // Null source means the owner's browser; otherwise the creating agent's name.
+    for (const table of ['files', 'texts'])
+      if (
+        !(this.db.pragma(`table_info(${table})`) as { name: string }[]).some(
+          (column) => column.name === 'source',
+        )
+      )
+        this.db.exec(`ALTER TABLE ${table} ADD COLUMN source TEXT`);
     this.pruneTexts();
   }
   pruneTexts(): void {
@@ -92,7 +104,7 @@ export class Storage {
         .get(this.now()) as { count: number }
     ).count;
   }
-  addText(text: unknown): TextRow {
+  addText(text: unknown, source: string | null = null): TextRow {
     if (typeof text !== 'string' || !text.trim())
       throw new HttpError(400, 'Paste some text or a link first');
     // UTF-8 storage cannot round-trip lone UTF-16 surrogates; /u keeps valid pairs intact.
@@ -117,10 +129,13 @@ export class Storage {
           text,
           createdAt: now,
           expiresAt: this.shelfExpiresAt(now),
+          source,
         };
         this.db
-          .prepare('INSERT INTO texts VALUES (?,?,?,?)')
-          .run(row.id, row.text, row.createdAt, row.expiresAt);
+          .prepare(
+            'INSERT INTO texts (id,text,createdAt,expiresAt,source) VALUES (?,?,?,?,?)',
+          )
+          .run(row.id, row.text, row.createdAt, row.expiresAt, source);
         return row;
       })
       .immediate();
@@ -168,7 +183,12 @@ export class Storage {
       budgetBytes: this.budgetBytes,
     };
   }
-  reserve(id: string, name: string, size: number): void {
+  reserve(
+    id: string,
+    name: string,
+    size: number,
+    source: string | null = null,
+  ): void {
     this.db
       .transaction(() => {
         const usage = this.usage();
@@ -190,8 +210,10 @@ export class Storage {
           throw new HttpError(507, 'Insufficient disk headroom');
         const now = this.now();
         this.db
-          .prepare('INSERT INTO files VALUES (?,?,?,NULL,?,?)')
-          .run(id, name, size, now + DAY, now);
+          .prepare(
+            'INSERT INTO files (id,name,size,uploadedAt,expiresAt,lastActivity,source) VALUES (?,?,?,NULL,?,?,?)',
+          )
+          .run(id, name, size, now + DAY, now, source);
       })
       .immediate();
   }

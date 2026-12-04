@@ -52,3 +52,12 @@ export function splitName(name: string): [string, string] {
   return m ? [m[1], m[2].toLowerCase()] : [name, ''];
 }
 export const shortId = (id: string) => id.slice(-6);
+export function ago(value: DateValue, now: DateValue = Date.now()) {
+  const minutes = Math.floor((+new Date(now) - +new Date(value)) / 60000);
+  if (minutes < 1) return 'just now';
+  if (minutes < 60) return `${minutes} min ago`;
+  const hours = Math.floor(minutes / 60),
+    days = Math.floor(hours / 24);
+  if (hours < 24) return `${hours} ${hours === 1 ? 'hour' : 'hours'} ago`;
+  return `${days} ${days === 1 ? 'day' : 'days'} ago`;
+}

@@ -6,8 +6,8 @@ import {
 } from 'node:crypto';
 import * as oidc from 'openid-client';
 import { Storage, HttpError, DAY } from './storage.js';
-const random = () => randomBytes(32).toString('base64url');
-const hash = (value: string) =>
+export const random = () => randomBytes(32).toString('base64url');
+export const hash = (value: string) =>
   createHash('sha256').update(value).digest('hex');
 export type Session = { csrf: string; expiresAt: number; sub: string };
 type Flow = {

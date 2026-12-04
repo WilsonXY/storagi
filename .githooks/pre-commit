@@ -6,7 +6,7 @@ set -eu
 unset GIT_LITERAL_PATHSPECS GIT_NOGLOB_PATHSPECS GIT_GLOB_PATHSPECS GIT_ICASE_PATHSPECS
 # In a Git pathspec `*` also matches `/`, so `server/*.ts` is `server/**/*.ts`.
 set --
-for dir in server web scripts; do
+for dir in server web scripts cli; do
   for ext in ts js mjs css html; do set -- "$@" "$dir/*.$ext"; done
 done
 git diff --cached --quiet --diff-filter=ACMR -- "$@" && exit 0
