@@ -400,11 +400,17 @@ async function pull(
   else out(clean(target));
 }
 
-// npm install -g <origin>/cli/storagi.tgz, with npm's own output and exit status.
+// npm install -g <origin>/cli/storagi.tgz, with npm's own output and exit status. npm 12 installs
+// from a URL only with --allow-remote=all; older npm accepts the flag too.
 async function update() {
   const raw = process.env.STORAGI_URL || (await saved()).url;
   if (!raw) throw new Exit(3, NOT_CONNECTED);
-  const args = ['install', '-g', origin(raw) + '/cli/storagi.tgz'];
+  const args = [
+    'install',
+    '-g',
+    '--allow-remote=all',
+    origin(raw) + '/cli/storagi.tgz',
+  ];
   let command = 'npm';
   if (process.platform === 'win32') {
     // npm is npm.cmd here, which Node only starts through a shell. Run the npm that ships with

@@ -118,7 +118,7 @@ Tool references: [Prettier installation and CI](https://prettier.io/docs/install
 AI agents use the shelf through the `storagi` command-line tool in [`cli/`](cli/README.md), on the machine where the agent runs (Node 22 or newer, Linux or Windows). Each shelf serves its own matching version, so install it from the shelf, with no clone or build:
 
 ```sh
-npm install -g https://your-storagi.example/cli/storagi.tgz
+npm install -g --allow-remote=all https://your-storagi.example/cli/storagi.tgz
 ```
 
 Its version is the shelf's release tag. When the shelf runs a different version, commands still run and print a one-line warning on stderr; `storagi update` reinstalls from the shelf. Installing from a checkout is for development ([CLI docs](cli/README.md#development)).

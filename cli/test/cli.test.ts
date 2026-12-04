@@ -642,6 +642,7 @@ test(
     assert.deepEqual(JSON.parse(result.stdout), [
       'install',
       '-g',
+      '--allow-remote=all',
       shelf + '/cli/storagi.tgz',
     ]);
     assert.match(result.stderr, /npm says hi/);
@@ -655,7 +656,7 @@ test(
       env: { ...saved, PATH },
     });
     assert.equal(result.code, 0, result.stderr);
-    assert.deepEqual(JSON.parse(result.stdout)[2], shelf + '/cli/storagi.tgz');
+    assert.deepEqual(JSON.parse(result.stdout)[3], shelf + '/cli/storagi.tgz');
     // No URL, an unsafe URL, --json or arguments are refused before npm runs.
     result = await update({});
     assert.equal(result.code, 3);
@@ -678,4 +679,15 @@ test('no output ever contains a token or device secret', () => {
   for (const token of tokens) assert.ok(!all.includes(token));
   assert.doesNotMatch(all, /stgi_/);
   assert.doesNotMatch(all, /[A-Za-z0-9_-]{43}/);
+});
+
+test('every runtime dependency is bundled into the package', async () => {
+  // The shelf's package must install without fetching anything from the registry.
+  const pkg = JSON.parse(
+    await readFile(new URL('../package.json', import.meta.url), 'utf8'),
+  );
+  assert.deepEqual(
+    Object.keys(pkg.dependencies).sort(),
+    [...pkg.bundleDependencies].sort(),
+  );
 });
