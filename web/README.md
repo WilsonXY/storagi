@@ -9,7 +9,7 @@ npm run typecheck
 npm run build
 ```
 
-The service serves `dist/` on its own origin. Production fetches `/api/session` before loading files. All service requests use same-origin cookies; tus mutations and file deletion/logout carry the session CSRF token. There are no production mock/auth settings.
+The service serves `dist/` on its own origin. Production fetches `/api/session` before loading files. All service requests use same-origin cookies. `src/request.ts` holds the rules for talking to the service: every method except GET, HEAD and OPTIONS carries the session CSRF token, 401/403 shows sign-in, and no answer or a 5xx other than 507 shows Offline. The dashboard, Text and Agents call through it; tus uploads use the same CSRF, expiry and offline rules. There are no production mock/auth settings.
 
 Uploads run one file at a time with 8 MiB chunks. Paused files yield their slot to queued files. tus saves unfinished URL fingerprints in browser storage; after closing/reloading, choose the same original file in the same browser to resume. Completed fingerprints are removed so a later identical upload is a separate copy. Clearing site storage, private browsing, or selecting a modified file can prevent recovery. Keep the tab open; mobile background execution is not guaranteed. Server partials expire after 24 hours of inactivity. Cancel asks the server to terminate the partial and release its reservation; if offline, retry cancel or allow the partial to expire.
 
