@@ -38,6 +38,7 @@ Commits: `a59d66f`, `defb7f9`, `9bf9608`, `6733df2` (round 1 fixes), then `42148
 - npm 12, round 3: a plain package installed from a loopback URL failed with `EALLOWREMOTE` on npm 12.2.3 and worked with `--allow-remote=all`. The release-style CLI package then installed from a loopback URL with `--allow-remote=all` and `--registry` pointed at a closed port on npm 9.9.4, 10.9.9, 11.21.3 and 12.2.3, each printing `1.4.0`. On Windows (npm 11.12.1), the first install from the URL and `storagi update` with the flag moved 1.3.0 to 1.4.0.
 - `remote-run.sh npm run check` at the final commit exited 0: server 75/75, web 16/16 files, CLI 17/17, acceptance 11/11, deploy 154/154, typecheck and build.
 - `npx prettier@3.9.10 --check` clean; gitleaks 8.30.1 over `bcef65d..HEAD`: no leaks.
+- Owner request after the PR: the Agents settings message is red (`var(--negative)`), since it only ever shows errors. The owner checked it in the synthetic preview and approved it; it had no independent review.
 
 ## Declined
 
