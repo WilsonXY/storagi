@@ -2,7 +2,7 @@
 
 Follow the owner's global profile at `$HOME/.codex/AGENTS.md`.
 
-Read [README.md](README.md), the [design record](docs/design-and-feasibility.md), and the [stage record rules](docs/stages/README.md) before working.
+Before working, read [README.md](README.md), [GLOSSARY.md](GLOSSARY.md), the decisions in [docs/adr](docs/adr/) and the [stage record rules](docs/stages/README.md). The [design record](docs/design-and-feasibility.md) is background: the original October 2026 design, kept as history.
 
 ## Project workflow
 
