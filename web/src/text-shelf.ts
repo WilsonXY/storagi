@@ -1,6 +1,6 @@
 import { esc } from './ui';
 import { rowGestures } from './gestures';
-import { deferredDelete, GRACE_SECONDS } from './deferred-delete';
+import { deleteQueue, GRACE_SECONDS } from './deferred-delete';
 import type { Request } from './request';
 type TextItem = {
   id: string;
@@ -44,11 +44,15 @@ export function createTextShelf(
   let revision = 0,
     refreshError = false;
   let etag: string | null = null;
-  const deleting = new Set<string>();
-  const pending = new Map<
-    string,
-    { op: ReturnType<typeof deferredDelete>; left: number }
-  >();
+  const deletes = deleteQueue({
+    remove: (id) => {
+      error();
+      return request(`/api/texts/${encodeURIComponent(id)}`, {
+        method: 'DELETE',
+      });
+    },
+    render,
+  });
   const error = (message = '', fromRefresh = false) => {
     if (!alive) return;
     refreshError = fromRefresh;
@@ -83,8 +87,12 @@ export function createTextShelf(
         : 'Text you send appears here on your other devices.';
     const container = $('#text-items');
     // Keep existing nodes during polling: selecting text, scrolling and keyboard focus stay put.
+    // A card that leaves the list closes its confirmation, so it comes back with Copy and Delete.
     for (const el of container.querySelectorAll<HTMLElement>('article'))
-      if (!visible.some((x) => x.id === el.dataset.textId)) el.remove();
+      if (!visible.some((x) => x.id === el.dataset.textId)) {
+        el.remove();
+        deletes.cancel(el.dataset.textId!);
+      }
     visible.forEach((item, index) => {
       let card = [...container.querySelectorAll<HTMLElement>('article')].find(
         (el) => el.dataset.textId === item.id,
@@ -135,22 +143,20 @@ export function createTextShelf(
           : minutes >= 60
             ? `${Math.ceil(minutes / 60)}h left`
             : `${minutes}m left`;
-      const queued = pending.has(item.id),
-        busy = deleting.has(item.id);
-      card.classList.toggle('text-pending', queued || busy);
-      const confirm = card.querySelector<HTMLElement>('.text-delete-confirm')!;
-      if (queued || busy) confirm.hidden = true;
-      card.querySelector<HTMLElement>('[data-text-copy]')!.hidden =
-        queued || busy || !confirm.hidden;
-      card.querySelector<HTMLElement>('[data-text-delete]')!.hidden =
-        queued || busy || !confirm.hidden;
+      const state = deletes.get(item.id);
+      card.classList.toggle('text-pending', deletes.has(item.id));
+      card.querySelector<HTMLElement>('.text-delete-confirm')!.hidden =
+        state?.state !== 'confirm';
+      card.querySelector<HTMLElement>('[data-text-copy]')!.hidden = !!state;
+      card.querySelector<HTMLElement>('[data-text-delete]')!.hidden = !!state;
       card.querySelector<HTMLElement>('.text-deleted')!.hidden =
-        !queued || busy;
-      card.querySelector<HTMLElement>('.text-deleting')!.hidden = !busy;
-      const undo = card.querySelector<HTMLButtonElement>('[data-text-undo]')!;
-      undo.hidden = !queued || busy;
-      const clock = card.querySelector<HTMLElement>('[data-text-clock]')!;
-      clock.textContent = `${pending.get(item.id)?.left ?? GRACE_SECONDS}s`;
+        state?.state !== 'deleted';
+      card.querySelector<HTMLElement>('.text-deleting')!.hidden =
+        state?.state !== 'deleting';
+      card.querySelector<HTMLButtonElement>('[data-text-undo]')!.hidden =
+        state?.state !== 'deleted';
+      card.querySelector<HTMLElement>('[data-text-clock]')!.textContent =
+        `${state?.left ?? GRACE_SECONDS}s`;
       const time = card.querySelector('time')!;
       if (time.dateTime !== item.expiresAt) {
         time.dateTime = item.expiresAt;
@@ -272,9 +278,10 @@ export function createTextShelf(
       render();
       return;
     }
+    const state = deletes.get(item.id)?.state;
     if (
-      deleting.has(item.id) ||
-      (pending.has(item.id) && !button.hasAttribute('data-text-undo'))
+      state === 'deleting' ||
+      (state === 'deleted' && !button.hasAttribute('data-text-undo'))
     )
       return;
     if (button.hasAttribute('data-text-copy')) {
@@ -306,6 +313,9 @@ export function createTextShelf(
       button.hasAttribute('data-text-cancel')
     ) {
       const confirm = button.hasAttribute('data-text-delete');
+      if (confirm) deletes.confirm(item.id);
+      else deletes.cancel(item.id);
+      // Shown here too: renders wait while a swipe settles, and focus needs the buttons now.
       card.querySelector<HTMLElement>('.text-delete-confirm')!.hidden =
         !confirm;
       card.querySelector<HTMLElement>('[data-text-delete]')!.hidden = confirm;
@@ -317,7 +327,10 @@ export function createTextShelf(
         .focus();
     } else if (button.hasAttribute('data-text-undo')) {
       const restoreFocus = document.activeElement === button;
-      pending.get(item.id)?.op.undo();
+      if (deletes.undo(item.id)) {
+        render();
+        sync('Deletion undone.');
+      }
       if (active && restoreFocus)
         card.querySelector<HTMLElement>('[data-text-copy]')!.focus();
     } else if (button.hasAttribute('data-text-confirm')) {
@@ -325,85 +338,47 @@ export function createTextShelf(
       card.querySelector<HTMLElement>('[data-text-undo]')!.focus();
     }
   });
-  async function remove(id: string, focus: boolean) {
-    if (deleting.has(id)) return;
-    deleting.add(id);
-    render();
-    error();
-    try {
-      await request(`/api/texts/${encodeURIComponent(id)}`, {
-        method: 'DELETE',
-      }).catch((e) => {
-        if (e.status !== 404 && e.status !== 410) throw e;
-      });
-      if (!alive) return;
-      const card = [
-        ...$('#text-items').querySelectorAll<HTMLElement>('article'),
-      ].find((el) => el.dataset.textId === id);
-      const restoreFocus =
-        focus &&
-        (document.activeElement === document.body ||
-          !!card?.contains(document.activeElement));
-      revision++;
-      etag = null;
-      items = items.filter((x) => x.id !== id);
-      pending.delete(id);
-      render();
-      toast('Text deleted.');
-      if (active && restoreFocus)
-        (
-          root.querySelector<HTMLElement>('[data-text-copy]') ??
-          $('#page-title')
-        ).focus();
-      void scheduled();
-    } catch (e) {
-      pending.delete(id);
-      render();
-      error((e as Error).message);
-    } finally {
-      deleting.delete(id);
-      render();
-    }
-  }
+  // `focus`: confirmed with the card's Delete button, so focus moves on once the card goes.
   function queueDelete(id: string, focus = false) {
-    if (pending.has(id) || deleting.has(id)) return;
-    pending.set(id, {
-      op: deferredDelete(() => remove(id, focus), {
-        onUndo: () => {
-          pending.delete(id);
-          render();
-          sync('Deletion undone.');
-        },
-        onTick: (left) => {
-          const state = pending.get(id);
-          if (state) {
-            state.left = left;
-            render();
-          }
-        },
-      }),
-      left: GRACE_SECONDS,
+    const queued = deletes.queue([id], {
+      done: (removed, failure) => {
+        if (!removed.length) {
+          error((failure as Error).message);
+          return;
+        }
+        const card = [
+          ...$('#text-items').querySelectorAll<HTMLElement>('article'),
+        ].find((el) => el.dataset.textId === id);
+        const restoreFocus =
+          focus &&
+          (document.activeElement === document.body ||
+            !!card?.contains(document.activeElement));
+        revision++;
+        etag = null;
+        items = items.filter((x) => x.id !== id);
+        render();
+        toast('Text deleted.');
+        if (active && restoreFocus)
+          (
+            root.querySelector<HTMLElement>('[data-text-copy]') ??
+            $('#page-title')
+          ).focus();
+        void scheduled();
+      },
     });
+    if (!queued) return;
     sync('Text will be deleted in four seconds. Undo is available.');
     render();
   }
-  const gestures = rowGestures(
-    $('#text-items'),
-    null,
-    () => [],
-    (id) =>
-      !active ||
-      pending.has(id) ||
-      deleting.has(id) ||
-      !![...$('#text-items').querySelectorAll<HTMLElement>('article')]
-        .find((card) => card.dataset.textId === id)
-        ?.querySelector('.text-delete-confirm:not([hidden])') ||
-      !!window.getSelection()?.toString(),
-    (id) => queueDelete(id),
+  const gestures = rowGestures({
+    groups: $('#text-items'),
+    engaged: (id) =>
+      !active || !!deletes.get(id) || !!window.getSelection()?.toString(),
+    remove: (id) => queueDelete(id),
     render,
-    events.signal,
-    '.text-card',
-  );
+    signal: events.signal,
+    rowSelector: '.text-card',
+  });
   listen($('#text-items'), 'keydown', (event: KeyboardEvent) => {
     if (event.key !== 'Escape') return;
     const card = (event.target as Element).closest('article');
@@ -419,7 +394,7 @@ export function createTextShelf(
   return {
     flush() {
       gestures.cancel();
-      for (const { op } of [...pending.values()]) op.flush();
+      deletes.flush();
     },
     setCount(count?: number) {
       if (!alive || active || count === undefined) return;
@@ -443,8 +418,7 @@ export function createTextShelf(
       alive = false;
       active = false;
       gestures.destroy();
-      for (const { op } of pending.values()) op.destroy();
-      pending.clear();
+      deletes.destroy();
       events.abort();
       items = [];
       draft.value = '';
