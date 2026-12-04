@@ -16,11 +16,11 @@ Each shelf serves its own matching CLI. With Node 22 or newer:
 npm install -g https://your-storagi.example/cli/storagi.tgz
 ```
 
-The download needs no sign-in. The CLI's version is the shelf's release tag without the `v` (shelf `v1.4.0` serves `storagi` 1.4.0); `storagi --version` prints it.
+The download needs no sign-in. The package pins its dependencies to the versions the release was tested with. The CLI's version is the shelf's release tag without the `v` (shelf `v1.4.0` serves `storagi` 1.4.0); `storagi --version` prints it.
 
 ## Update
 
-`storagi update` runs `npm install -g <shelf>/cli/storagi.tgz` for the saved shelf URL (or `STORAGI_URL`) and passes npm's output and exit status through. It needs no token, but without a URL it exits 3. It doesn't take `--json`. On Windows it runs the `npm-cli.js` that ships beside `node.exe` with that `node.exe`, so no shell is involved; if npm isn't there, it prints the `npm install` command to run yourself.
+`storagi update` runs `npm install -g <shelf>/cli/storagi.tgz` for the saved shelf URL (or `STORAGI_URL`) and passes npm's output and exit status through. It needs no token, but without a URL it exits 3. It doesn't take `--json`. On Windows it runs the `npm-cli.js` that ships beside `node.exe` with that `node.exe`, so no shell is involved; if npm isn't there, it prints the `npm install` command to run yourself. If you manage Node with a tool that keeps its own global packages (Volta, for example), run that `npm install -g` command yourself so the update lands where your `storagi` is.
 
 When a shelf answers with a different version, any command that talked to it writes one line to stderr, for example `storagi: this shelf has storagi 1.4.0 (you have 1.3.0). Run: storagi update`. It warns once per run, still runs the command, and changes neither stdout nor the exit code, so `--json` output stays clean.
 
@@ -96,4 +96,4 @@ npm test --prefix cli
 npm run typecheck --prefix cli
 ```
 
-The tests set `STORAGI_TEST_POLL_MS` to shorten the login poll interval, and `STORAGI_TEST_NPM` to a script that `update` runs with node in place of npm. Both are for tests only.
+The tests set `STORAGI_TEST_POLL_MS` to shorten the login poll interval. It is for tests only.
