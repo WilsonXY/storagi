@@ -53,4 +53,4 @@ Not exercised here: `storagi update` on Windows (the `npm-cli.js` path), which t
 
 ## Handoff
 
-The coordinator receives the four commits above plus this record on `t3/cli-self-update` (not pushed). Remaining for stage 278+: the Windows check of `storagi update` and the version warning on the owner's Windows machine, independent reviews, and the PR. The stage 276 plan file is still untracked in the worktree and was left for the coordinator.
+The coordinator receives the four commits above plus this record on `t3/cli-self-update` (not pushed). Remaining for stage 278+: the Windows check of `storagi update` and the version warning on the owner's Windows machine, independent reviews, and the PR. The stage 276 plan file was untracked at handoff; the coordinator committed it afterwards (`1bc0ccd`). Review fixes are in stage 278.
