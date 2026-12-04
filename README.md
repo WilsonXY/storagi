@@ -6,12 +6,17 @@ It is temporary transfer storage, not an archive. Server copies expire after 30 
 
 ## Features
 
-- A temporary **Text** shelf for links and notes: paste and send on one device, then copy or open on another. It shares Inbox’s refresh mechanism: every 60 seconds while visible, with manual Refresh and offline recovery (unchanged polls carry no text body), uses the same adjustable Settings retention policy as completed files (30 days by default), and supports manual deletion. Swipe left to delete with Inbox’s Deleted/Undo/countdown and four-second grace; confirmed trash deletion has the same Undo window. With a mouse, drag the blank row area left; dragging the note itself selects text. Touch and trackpad swipes use the same gesture preference as Inbox. Text shares the owner-only Google sign-in; it never reads your clipboard automatically. Inbox shows how many texts are waiting. Bookmark `/#text` to open it directly; your last shelf also survives sign-in. Up to 100 texts, 64 KiB each. Open link appears for a single HTTP(S) URL; notes containing links can always be copied in full. Drafts stay only in the open page: network errors keep them, while reload, sign-out or session expiry clears them.
-
 - A custom web dashboard for desktop and phone browsers, built for Windows, Fedora KDE and Android.
 - Uploads only happen when you choose files, through the file picker, drag and drop, or pasting copied files (Ctrl+V or Cmd+V).
 - One shared Inbox, newest first, with filename search, sorting, downloads and file management.
-- Resting the mouse on an image, video or text file name shows a preview. Images and videos are shrunk by the host's `ffmpeg`, which needs `libwebp` and `libx264`; if that fails, the preview loads the original file.
+- A temporary **Text** shelf for links and notes: paste and send on one device, then copy or open on another. Up to 100 texts, 64 KiB each.
+  - It refreshes like Inbox: every 60 seconds while visible, with manual Refresh and offline recovery. Unchanged polls carry no text body.
+  - It uses the same Settings retention policy as files (30 days by default) and the same owner-only Google sign-in. It never reads your clipboard automatically.
+  - Swipe left to delete, with Inbox's Deleted/Undo countdown and four-second grace; confirmed trash deletion has the same Undo window. With a mouse, drag the blank row area left; dragging the note itself selects text. Touch and trackpad swipes follow Inbox's gesture preference.
+  - Open link appears for a single HTTP(S) URL; notes containing links can always be copied in full.
+  - Inbox shows how many texts are waiting. Bookmark `/#text` to open it directly; your last shelf also survives sign-in.
+  - Drafts stay only in the open page: network errors keep them, while reload, sign-out or session expiry clears them.
+- Resting the mouse on (or long-pressing) an image, video or text file name shows a preview. Images and videos are shrunk by the host's `ffmpeg`, which needs `libwebp` and `libx264`; if that fails, the preview loads the original file.
 - Resumable multi-GB uploads (ZIP, MP4 and anything else) over the tus protocol.
 - A 200 GiB storage budget. When it is full, uploads are refused; nothing unexpired is deleted to make room.
 - Repeated filenames are kept as separate files, never overwritten.
@@ -30,7 +35,7 @@ What has been checked:
 - The owner's first real file transfer between devices worked.
 - Automatic crash recovery was verified under the earlier user service, and the system unit keeps the same restart settings. The owner accepted boot autostart from the reviewed configuration and waived a reboot test, and reports that the host's power and lid settings were already configured and working.
 
-Not yet measured: controlled WAN throughput (the owner has only reported downloads of about 1.6–1.7 MB/s on average, before the move to Storagi's own node, in [stage101](docs/stages/101-tunnel-investigation.md)), hashes and resume behaviour for large real files, and interruptions on physical Windows, Fedora and Android devices. See the [rollout record](docs/stages/31-funnel-rollout.md), the [host rollout](docs/stages/74-host-rollout.md) and [verification](docs/verification.md) for evidence and limits.
+Not yet measured: controlled WAN throughput (the owner has only reported downloads of about 1.6–1.7 MB/s on average, before the move to Storagi's own node, in [stage 101](docs/stages/101-tunnel-investigation.md)), hashes and resume behaviour for large real files, and interruptions on physical Windows, Fedora and Android devices. See the [rollout record](docs/stages/31-funnel-rollout.md), the [host rollout](docs/stages/74-host-rollout.md) and [verification](docs/verification.md) for evidence and limits.
 
 ## How it works
 
@@ -41,20 +46,20 @@ Not yet measured: controlled WAN throughput (the owner has only reported downloa
 | Dashboard | Plain TypeScript, Vite and `tus-js-client`                                                      |
 | Hosting   | A systemd service on loopback port 8787, published over HTTPS by Tailscale Funnel               |
 
-One server process owns the data directory. The design, the alternatives considered and why they were rejected are in the [design and feasibility record](docs/design-and-feasibility.md).
+One server process owns the data directory. The decisions that shape Storagi, and the alternatives they rejected, are in [docs/adr](docs/adr/); the original design and research are in the [design and feasibility record](docs/design-and-feasibility.md). The HTTP API is documented in [server/README.md](server/README.md).
 
 ## Repository layout
 
-| Path         | Contents                                                    |
-| ------------ | ----------------------------------------------------------- |
-| `server/`    | The service: authentication, uploads, storage and expiry    |
-| `web/`       | The dashboard                                               |
-| `cli/`       | The `storagi` command-line tool for AI agents               |
-| `scripts/`   | Acceptance tests, deploy and auto-deploy scripts            |
-| `deploy/`    | systemd units and the sudoers rule used on the host         |
-| `docs/`      | Setup, operation, verification, design record and stage log |
-| `design/`    | Visual design explorations for the dashboard                |
-| `.githooks/` | The pre-commit hook that formats staged files               |
+| Path         | Contents                                                                                 |
+| ------------ | ---------------------------------------------------------------------------------------- |
+| `server/`    | The service: authentication, uploads, storage and expiry                                 |
+| `web/`       | The dashboard                                                                            |
+| `cli/`       | The `storagi` command-line tool for AI agents                                            |
+| `scripts/`   | Acceptance tests, deploy and auto-deploy scripts                                         |
+| `deploy/`    | systemd units and the sudoers rule used on the host                                      |
+| `docs/`      | Setup, operation, verification, decisions (`docs/adr/`), design record and stage records |
+| `design/`    | Visual design explorations for the dashboard                                             |
+| `.githooks/` | The pre-commit hook that formats staged files                                            |
 
 ## Development
 
@@ -145,7 +150,7 @@ Exposure was approved by the owner; the private start-up and Funnel activation a
 
 ## Working on Storagi
 
-Read the [design and feasibility record](docs/design-and-feasibility.md) before changing behaviour; it separates agreed requirements from proposals and unverified assumptions. Agents must follow [AGENTS.md](AGENTS.md) and record their work in [stage records](docs/stages/README.md).
+Use the terms in [GLOSSARY.md](GLOSSARY.md), and read the decisions in [docs/adr](docs/adr/) before changing behaviour. The [design and feasibility record](docs/design-and-feasibility.md) is the original design, kept as history; it separates agreed requirements from proposals and unverified assumptions. Agents must follow [AGENTS.md](AGENTS.md) and record their work in [stage records](docs/stages/README.md).
 
 ## License
 
