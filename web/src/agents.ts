@@ -1,6 +1,7 @@
 import { ago } from './formatting';
 import type { Request } from './request';
 import type {
+  AgentListing,
   ConnectedAgent as Agent,
   PairingRequest,
   Scope,
@@ -230,7 +231,7 @@ export function createAgents(root: HTMLElement, request: Request) {
     card.classList.toggle('has-panel', open);
     if (!open) return;
     try {
-      const { agents }: { agents: Agent[] } = await (
+      const { agents }: AgentListing = await (
         await request('/api/agents')
       ).json();
       if (alive) draw(agents);
