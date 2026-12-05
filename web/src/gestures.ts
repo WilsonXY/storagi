@@ -13,16 +13,26 @@ type Gesture = {
   mode: 'pending' | 'paint' | 'swipe';
   swipe?: Swipe;
 };
-export function rowGestures(
-  groups: HTMLElement,
-  selection: Selection | null,
-  order: () => string[],
-  engaged: (id: string) => boolean,
-  remove: (id: string) => void,
-  render: () => void,
-  signal: AbortSignal,
+// Without a selection (Text), rows only swipe; with one (Inbox), they also paint a selection.
+export function rowGestures({
+  groups,
+  selection,
+  order = () => [],
+  engaged,
+  remove,
+  render,
+  signal,
   rowSelector = '.row',
-) {
+}: {
+  groups: HTMLElement;
+  selection?: Selection;
+  order?: () => string[];
+  engaged: (id: string) => boolean;
+  remove: (id: string) => void;
+  render: () => void;
+  signal: AbortSignal;
+  rowSelector?: string;
+}) {
   let g: Gesture | undefined,
     wheel:
       | { swipe: Swipe; dx: number; timer?: ReturnType<typeof setTimeout> }
