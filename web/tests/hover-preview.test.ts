@@ -109,6 +109,25 @@ test('a text read that fails shows nothing and is tried again only once the mous
   expect(box.querySelector('pre')?.textContent).toBe('hello');
 });
 
+test('after destroy the box is empty and hovering or pressing a name previews nothing', async () => {
+  vi.useFakeTimers();
+  const { box, fetcher, pointer, hover, leave } = mount(['notes.md'], text);
+  await hover('notes.md');
+  expect(box.querySelector('pre')?.textContent).toBe('hello');
+  leave();
+  dispose();
+  dispose = () => {};
+  expect(box.hidden).toBe(true);
+  expect(box.childElementCount).toBe(0);
+  await hover('notes.md');
+  pointer('pointerdown', 'notes.md', 'touch');
+  vi.advanceTimersByTime(500);
+  await tick();
+  expect(box.hidden).toBe(true);
+  expect(box.childElementCount).toBe(0);
+  expect(fetcher).toHaveBeenCalledTimes(1);
+});
+
 test('a long press is dropped when a row gesture starts during it, and a row being deleted never previews', async () => {
   vi.useFakeTimers();
   const { box, state, fetcher, pointer, hover, leave } = mount(

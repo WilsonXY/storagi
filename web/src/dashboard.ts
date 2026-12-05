@@ -351,9 +351,9 @@ export async function createDashboard(
     if (!active) return;
     const known = new Set(shelf.files.map((f) => f.id));
     const hadFiles = shelf.files.length > 0;
-    const previous = shelf.retentionDays;
+    const previousDays = shelf.retentionDays;
     shelf = result;
-    retention.listed(previous);
+    retention.listed(previousDays);
     texts.setCount(result.textCount);
     for (const id of sel.ids)
       if (!shelf.files.some((f) => f.id === id)) sel.ids.delete(id);
@@ -1008,17 +1008,11 @@ export async function createDashboard(
   listen(window, 'keydown', (e: KeyboardEvent) => {
     // An open confirmation owns the keyboard.
     if (!active || root.querySelector('dialog[open]')) return;
-    if (retention.menuOpen()) {
-      if (e.key === 'Escape') {
-        e.preventDefault();
-        retention.closeMenu(true);
-      }
-      return;
-    }
+    if (retention.takesKey(e)) return;
     const typing =
       e.target instanceof Element &&
       (e.target.matches('input,textarea,select,[contenteditable]') ||
-        retention.picker.contains(e.target));
+        retention.owns(e.target));
     if (e.key === '/' && !typing) {
       e.preventDefault();
       $('#search').focus();

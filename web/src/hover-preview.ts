@@ -309,6 +309,8 @@ export function createHoverPreview(
       events.abort();
       hidePreview();
       cancelLoad();
+      previews.clear();
+      previewBox.replaceChildren();
     },
   };
 }

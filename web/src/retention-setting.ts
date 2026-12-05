@@ -119,7 +119,7 @@ export function createRetentionSetting(
     } else if (['ArrowDown', 'ArrowUp', 'Home', 'End'].includes(e.key)) {
       e.preventDefault();
       if (retentionOptions.hidden) return openRetentionMenu();
-      const current = retentionChoices.indexOf(
+      const focused = retentionChoices.indexOf(
         document.activeElement as HTMLButtonElement,
       );
       const index =
@@ -127,7 +127,7 @@ export function createRetentionSetting(
           ? 0
           : e.key === 'End'
             ? retentionChoices.length - 1
-            : (current +
+            : (focused +
                 (e.key === 'ArrowDown' ? 1 : -1) +
                 retentionChoices.length) %
               retentionChoices.length;
@@ -231,9 +231,17 @@ export function createRetentionSetting(
     void saveRetention(days, count);
   });
   return {
-    picker: retentionPicker,
-    menuOpen: () => !retentionOptions.hidden,
-    closeMenu: closeRetentionMenu,
+    // Whether a key event's target is the picker, so the dashboard's shortcuts leave it alone.
+    owns: (target: Node) => retentionPicker.contains(target),
+    // While the menu is open it takes every key, and Escape closes it. Returns whether it took this one.
+    takesKey(e: KeyboardEvent) {
+      if (retentionOptions.hidden) return false;
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        closeRetentionMenu(true);
+      }
+      return true;
+    },
     saving: () => retentionSaving,
     // A listing replaced the saved policy (`previous` was the one before it): the draft follows it unless it differed from the old one.
     listed(previous: number | undefined) {

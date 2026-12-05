@@ -24,6 +24,7 @@ function mount(
     confirmDeletes: number;
   }) => Response | Promise<Response>,
 ) {
+  // jsdom has no showModal or close to spy on, so each mount supplies them.
   HTMLDialogElement.prototype.showModal = function () {
     this.open = true;
   };
@@ -59,7 +60,7 @@ function mount(
   dispose = setting.destroy;
   const saves = () =>
     fetcher.mock.calls.map(([, init]) => JSON.parse(String(init.body)));
-  return { saves, onSaved };
+  return { saves, onSaved, setting };
 }
 
 test('duration menu marks the shared choice and selecting only changes the draft', () => {
@@ -171,4 +172,45 @@ test('a larger count requires a fresh click and confirming sends the displayed d
   expect(
     document.querySelector<HTMLDialogElement>('#retention-confirm')!.open,
   ).toBe(false);
+});
+
+test('the open menu takes every key and Escape closes it; the picker owns its own keys', () => {
+  const { setting } = mount();
+  const menu = document.querySelector<HTMLElement>('#retention-options')!;
+  const trigger = document.querySelector<HTMLElement>('#retention-days')!;
+  const key = (k: string) =>
+    new KeyboardEvent('keydown', { key: k, cancelable: true });
+  expect(setting.takesKey(key('/'))).toBe(false);
+  expect(setting.owns(trigger)).toBe(true);
+  expect(setting.owns(document.querySelector('#search')!)).toBe(false);
+  click('#retention-days');
+  const slash = key('/');
+  expect(setting.takesKey(slash)).toBe(true);
+  expect(slash.defaultPrevented).toBe(false);
+  expect(menu.hidden).toBe(false);
+  const escape = key('Escape');
+  expect(setting.takesKey(escape)).toBe(true);
+  expect(escape.defaultPrevented).toBe(true);
+  expect(menu.hidden).toBe(true);
+  expect(document.activeElement).toBe(trigger);
+});
+
+test('after destroy a save that lands later is ignored and the menu no longer opens', async () => {
+  let land = (_: Response) => {};
+  const { saves, onSaved, setting } = mount(
+    () => new Promise<Response>((resolve) => (land = resolve)),
+  );
+  select(30);
+  click('#retention-save');
+  await tick();
+  expect(saves()).toEqual([{ retentionDays: 30, confirmDeletes: 0 }]);
+  setting.destroy();
+  dispose = () => {};
+  land(Response.json({ retentionDays: 30 }));
+  await tick();
+  expect(onSaved).not.toHaveBeenCalled();
+  click('#retention-days');
+  expect(
+    document.querySelector<HTMLElement>('#retention-options')!.hidden,
+  ).toBe(true);
 });
