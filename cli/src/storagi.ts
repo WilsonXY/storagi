@@ -23,8 +23,6 @@ import { pipeline } from 'node:stream/promises';
 import { parseArgs } from 'node:util';
 import { Upload } from 'tus-js-client';
 
-// The shelf's answers. The CLI is packed on its own, so these copy the server's
-// server/src/contract.ts; test/contract.typecheck.ts fails the typecheck if they drift.
 export type ShelfFile = {
   id: string;
   name: string;
@@ -54,7 +52,6 @@ export type PairedAgent = {
 };
 export type PairingApproved = { agent: PairedAgent };
 export type TextListing = { texts: TextItem[] };
-// The part of GET /api/files the CLI reads.
 export type FileListing = { files: ShelfFile[] };
 
 const HELP = `Usage: storagi <command> [options]
@@ -126,18 +123,15 @@ const usage = (message: string) =>
   new Exit(2, message + ' (see storagi --help)');
 const NOT_CONNECTED = 'Not connected. Run: storagi login --url <origin>';
 
-// Strip terminal control characters from untrusted text before showing it.
 const clean = (s: string) =>
   s.replace(/[\x00-\x08\x0b-\x1f\x7f-\x9f\u202a-\u202e\u2066-\u2069]/g, '');
 const out = (s: string) => process.stdout.write(s + '\n');
 const say = (s: string) => process.stderr.write(s + '\n');
 
-// The release tag the shelf packed this CLI with, or the checkout's development version.
 const VERSION: string = JSON.parse(
   readFileSync(new URL('../package.json', import.meta.url), 'utf8'),
 ).version;
 let warned = false;
-// Called with each response's Storagi-Version header; warns once per run when the shelf differs.
 function shelfVersion(raw: string | null | undefined) {
   const version = clean(raw ?? '').replace(/\s/g, '') || null;
   if (version && version !== VERSION && !warned) {
@@ -157,7 +151,6 @@ function configPath() {
   return path.join(base, 'storagi', 'config.json');
 }
 
-// Tokens only travel over HTTPS, except to this machine.
 function origin(raw: string) {
   let url: URL;
   try {
@@ -243,10 +236,8 @@ async function login(values: { url?: string; name?: string }, asJSON: boolean) {
     `Open ${url} → Settings → Agents → Connect an agent, and enter ${started.userCode}\n` +
       `The code expires at ${new Date(started.expiresAt).toLocaleTimeString()}. Waiting for approval…`,
   );
-  // STORAGI_TEST_POLL_MS is for tests only: it shortens the poll interval.
   const wait =
     Number(process.env.STORAGI_TEST_POLL_MS) || started.interval * 1000;
-  // A local, clock-independent limit so an unreachable server can't keep login waiting forever.
   const giveUp = performance.now() + 15 * 60000;
   while (performance.now() < giveUp) {
     await new Promise((r) => setTimeout(r, wait));
@@ -259,7 +250,7 @@ async function login(values: { url?: string; name?: string }, asJSON: boolean) {
         redirect: 'error',
       });
     } catch {
-      continue; // keep waiting through network blips; the server's 404 ends the wait
+      continue;
     }
     shelfVersion(response.headers.get('storagi-version'));
     if (response.status === 202) continue;
@@ -267,8 +258,6 @@ async function login(values: { url?: string; name?: string }, asJSON: boolean) {
     if (response.status !== 200)
       await failed(response.status, () => response.json());
     const { agent } = (await response.json()) as PairingApproved;
-    // A fresh private file renamed over the config: the token never sits in a looser file,
-    // an interrupted write cannot truncate the config, and a symlink there is replaced, not followed.
     const file = configPath(),
       temp = `${file}.${randomBytes(6).toString('hex')}.tmp`;
     try {
@@ -279,7 +268,6 @@ async function login(values: { url?: string; name?: string }, asJSON: boolean) {
         JSON.stringify({ url, token: started.token }, null, 2) + '\n',
         { flag: 'wx', mode: 0o600 },
       );
-      // Windows antivirus or indexing can hold the file for a moment; retry briefly.
       for (let attempt = 1; ; attempt++)
         try {
           await rename(temp, file);
@@ -317,12 +305,11 @@ function size(n: number) {
 }
 const when = (iso: string) => iso.slice(0, 16).replace('T', ' ');
 
-// A safe local filename from an untrusted server-provided name.
 function safeName(raw: string) {
   let name = raw
     .replace(/[\x00-\x1f\x7f-\x9f<>:"/\\|?*\u202a-\u202e\u2066-\u2069]/g, '_')
     .replace(/[. ]+$/, '')
-    .replace(/^\.+/, '_'); // no dotfiles such as .envrc or .npmrc
+    .replace(/^\.+/, '_');
   if (!name) name = 'download';
   if (/^(con|prn|aux|nul|com\d|lpt\d)(\.|$)/i.test(name)) name = '_' + name;
   return name;
@@ -427,8 +414,6 @@ async function pull(
   else out(clean(target));
 }
 
-// npm install -g <origin>/cli/storagi.tgz, with npm's own output and exit status. npm 12 installs
-// from a URL only with --allow-remote=all; older npm accepts the flag too.
 async function update() {
   const raw = process.env.STORAGI_URL || (await saved()).url;
   if (!raw) throw new Exit(3, NOT_CONNECTED);
@@ -440,8 +425,6 @@ async function update() {
   ];
   let command = 'npm';
   if (process.platform === 'win32') {
-    // npm is npm.cmd here, which Node only starts through a shell. Run the npm that ships with
-    // this node.exe directly instead, so nothing is parsed by cmd.exe.
     const cli = path.join(
       path.dirname(process.execPath),
       'node_modules',
@@ -518,7 +501,6 @@ async function main(argv: string[]) {
       return;
     case 'status': {
       const { url, token } = await connection();
-      // 403 (missing files:read) still proves the token is valid.
       const shelf = shelfVersion(
         (await call(url + '/api/files', { token, ok: [200, 403] })).headers.get(
           'storagi-version',

@@ -7,7 +7,6 @@ import { SCOPES } from '../src/contract.js';
 type F = Awaited<ReturnType<typeof fixture>>;
 const ID = '00000000-0000-4000-8000-000000000000';
 const METHODS = ['GET', 'HEAD', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'];
-// Paths that look like a route but must match none.
 const NEAR_MISSES = [
   '/api/unknown',
   `/api/files/${ID}/download/x`,
@@ -21,7 +20,6 @@ const NEAR_MISSES = [
   '/apifoo',
   '/auth/other',
 ];
-// A path for every route in the table, plus the near misses.
 const PATHS = [
   '/auth/login',
   '/auth/callback',
@@ -45,7 +43,6 @@ const PATHS = [
   `/api/texts/${ID}`,
   ...NEAR_MISSES,
 ];
-// Every method on every path, with the route it reaches (undefined: none).
 const calls = (f: F) =>
   PATHS.flatMap((path) =>
     METHODS.map((method) => ({
@@ -85,7 +82,6 @@ test('every route names its access, and only sign-in, the CLI package and pairin
         'POST /api/agent/pairings/poll anonymous',
       ],
     );
-    // Only the Google sign-in navigations may come from another site.
     assert.deepEqual(
       calls(f)
         .filter((call) => call.route?.crossSite)
@@ -123,7 +119,6 @@ test('agent tokens reach exactly the scoped routes in the server README', async 
         .map(show),
       reachable,
     );
-    // A token holding every scope still gets 403 everywhere else.
     const start = await f.request('/api/agent/pairings', {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
@@ -180,7 +175,6 @@ test('every cookie request that is not GET, HEAD or OPTIONS needs the CSRF token
       }
     }
     assert.ok(checked > 100);
-    // The session survived all of that: nothing reached a handler.
     assert.equal(
       (await f.request('/api/session', { headers: { cookie } })).status,
       200,
@@ -250,7 +244,6 @@ test("an agent token missing a route's scope gets 403 there, even holding every 
 test('a cross-site request reaches only the Google sign-in routes', async () => {
   const f = await fixture();
   try {
-    // Either sign of another site is enough on its own.
     for (const crossSite of [
       { origin: 'https://elsewhere.example' },
       { 'sec-fetch-site': 'cross-site' },

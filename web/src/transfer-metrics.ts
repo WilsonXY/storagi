@@ -1,4 +1,3 @@
-// One estimator per active transfer. Feed tus onProgress(sent,total) and reset on pause/resume.
 export class TransferMetrics {
   speed = 0;
   sent = 0;
@@ -35,7 +34,6 @@ export class TransferMetrics {
       this.total = total;
       return;
     }
-    // Interpolate sparse callbacks across exact 1 s windows; never manufacture simulated link speeds.
     const perMs = (sent - this.sent) / (at - this.previous);
     let cursor = this.previous;
     while (cursor < at) {

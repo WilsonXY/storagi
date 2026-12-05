@@ -43,7 +43,6 @@ function mount() {
     },
   );
   const toast = vi.fn();
-  // The dashboard passes its shared AutoRefresh here; standalone, activation fetches Text directly.
   const scheduled = vi.fn(() => shelf.refresh().catch(() => {}));
   const shelf = createTextShelf(document.body, request, toast, scheduled);
   dispose = shelf.destroy;
@@ -167,7 +166,6 @@ test('Text has no scheduler of its own: activation asks the shared one, which fi
   expect(document.querySelector('#text-sync')?.textContent).toBe(
     'Up to date · refreshes every 60s',
   );
-  // No timer, focus or visibility listener of its own remains.
   window.dispatchEvent(new Event('focus'));
   document.dispatchEvent(new Event('visibilitychange'));
   await vi.advanceTimersByTimeAsync(120_000);
@@ -356,7 +354,6 @@ test('delete already removed on the other device succeeds, Escape cancels confir
   request.mockRejectedValueOnce(
     Object.assign(new Error('already gone'), { status: 404 }),
   );
-  // The post-delete shared fetch must see the same server-side absence.
   setItems([]);
   click('[data-text-confirm]');
   await vi.advanceTimersByTimeAsync(4100);

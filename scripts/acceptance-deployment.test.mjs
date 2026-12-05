@@ -1,4 +1,3 @@
-// Offline only: run the real script with isolated imports, never owner metadata/network.
 // Run: node --experimental-vm-modules --test scripts/acceptance-deployment.test.mjs
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
@@ -302,7 +301,6 @@ test('oversized native response is destroyed before buffering the entire body', 
   safeProbeFailure(result);
   await server.firstResponseClosed;
   assert.equal(server.aborted, true, 'oversized request was not destroyed');
-  // Allow in-flight TCP chunks beyond the 2 MiB acceptance ceiling.
   assert.ok(server.sent <= 2 * 1024 * 1024 + 256 * 1024);
 });
 

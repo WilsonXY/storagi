@@ -162,7 +162,6 @@ test('partial offsets and sessions survive restart; inactivity and completed ret
       f.app.storage.get(partialLocation.split('/').at(-1)!),
       undefined,
     );
-    // Keep the synthetic session alive to isolate file-retention enforcement.
     f.app.storage.db
       .prepare('UPDATE sessions SET expiresAt=?')
       .run(row.expiresAt + DAY);

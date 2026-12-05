@@ -44,7 +44,6 @@ export function createTransferView(root: HTMLElement) {
           : t.state === 'queued'
             ? ['cancel']
             : [];
-  // Pause all also holds queued uploads, so the next one does not start; Resume all skips failed ones.
   const pausable = () =>
     items.filter(
       (t) => t.dir === 'up' && ['uploading', 'queued'].includes(t.state),

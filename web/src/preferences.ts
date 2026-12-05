@@ -1,4 +1,3 @@
-// Owner preferences only. The OS reduced-motion setting is deliberately not consulted.
 export type Motion = 'swim' | 'static';
 export type Gestures = 'on' | 'off';
 export function motionPref(): Motion {

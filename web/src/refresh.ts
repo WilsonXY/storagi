@@ -1,9 +1,8 @@
 export class AutoRefresh extends EventTarget {
-  last = 0; // time of the last successful fetch; 0 until the first one
+  last = 0;
   busy = false;
   error: unknown = null;
   private next = Date.now() + 60_000;
-  // When the page was last hidden or lost focus; null while in use.
   private awayAt: number | null =
     document.visibilityState === 'visible' ? null : Date.now();
   private pending?: Promise<void>;
@@ -11,7 +10,6 @@ export class AutoRefresh extends EventTarget {
   private again?: Promise<void>;
   private dead = false;
   private readonly timer = setInterval(() => {
-    // Polling stops while the tab is hidden; now() itself always fetches (first load, manual, after an upload, offline retry).
     if (document.visibilityState !== 'visible') return;
     if (Date.now() >= this.next) void this.now();
     else this.emit();
@@ -37,8 +35,6 @@ export class AutoRefresh extends EventTarget {
     return Math.max(0, Math.ceil((this.next - Date.now()) / 1000));
   }
   now(): Promise<void> {
-    // A call during a fetch gets one fresh fetch after it, never the in-flight (possibly stale) answer; extra calls share it.
-    // A fetch that has not started yet will see the caller's changes, so it is shared.
     if (this.pending && !this.started) return this.pending;
     if (this.pending)
       return (this.again ??= this.pending.then(() => {
@@ -48,7 +44,6 @@ export class AutoRefresh extends EventTarget {
     if (this.dead) return Promise.resolve();
     this.busy = true;
     this.pending = (async () => {
-      // Start on the next microtask, so `pending` is set before a synchronous throw reaches `finally`.
       try {
         await Promise.resolve();
         if (this.dead) return;

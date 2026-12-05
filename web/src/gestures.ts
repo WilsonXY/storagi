@@ -6,14 +6,13 @@ type Gesture = {
   pid: number;
   touch: boolean;
   lead: boolean;
-  body: boolean; // on the row itself, not its checkbox, link or buttons
+  body: boolean;
   x: number;
   y: number;
   at: number;
   mode: 'pending' | 'paint' | 'swipe';
   swipe?: Swipe;
 };
-// Without a selection (Text), rows only swipe; with one (Inbox), they also paint a selection.
 export function rowGestures({
   groups,
   selection,
@@ -68,14 +67,13 @@ export function rowGestures({
   function finishSwipe(s: Swipe, commit: boolean) {
     const armed = commit && -s.x >= s.limit;
     settling = true;
-    // The delete is registered on release, not when the animation ends, so nothing (a bulk delete or its Undo) can race it.
     if (armed && !dead) remove(s.row.dataset.id!);
     const finish = () => {
       s.under.remove();
       s.row.style.transform = '';
       s.row.classList.remove('swiping');
       settling = false;
-      if (!dead) render(); // always: renders were held back while the swipe settled
+      if (!dead) render();
     };
     if (s.row.animate) {
       s.row
@@ -161,7 +159,6 @@ export function rowGestures({
     const target = e.target as Element;
     const row = target.closest<HTMLElement>(rowSelector);
     if (!row) return;
-    // Blank chrome is non-selectable, so the browser does not clear an old range for us.
     if (
       !selection &&
       e.pointerType === 'mouse' &&
@@ -169,7 +166,6 @@ export function rowGestures({
     )
       window.getSelection()?.removeAllRanges();
     if (engaged(row.dataset.id!)) return;
-    // Text contents keep native selection; its blank row area supports mouse swipes.
     if (
       !selection &&
       e.pointerType === 'mouse' &&
@@ -189,7 +185,6 @@ export function rowGestures({
       at: e.clientY,
       mode: 'pending',
     };
-    // Touch: tap a row, then touch it again and drag (like a touchpad's tap-and-drag) to select.
     if (
       selection &&
       g.touch &&
@@ -221,7 +216,6 @@ export function rowGestures({
     g.at = e.clientY;
     if (g.mode === 'paint') {
       paint();
-      // Edge scrolling waits for a drag, so a double tap near an edge stays a tap.
       if (!frame && Math.hypot(dx, dy) >= 8)
         frame = requestAnimationFrame(scrollEdge);
     }
@@ -233,7 +227,6 @@ export function rowGestures({
   on(window, 'pointercancel', (e: PointerEvent) => {
     if (g?.pid === e.pointerId) end();
   });
-  // Painting from touchstart on stops Chrome from scrolling the page instead (and sending pointercancel).
   for (const type of ['touchstart', 'touchmove'])
     on(
       groups,
@@ -302,7 +295,6 @@ export function rowGestures({
     },
     false,
   );
-  // An unreleased gesture is not a decision: leaving the page snaps it back instead of letting its timer commit later.
   function cancel() {
     end();
     if (wheel) {

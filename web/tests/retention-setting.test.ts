@@ -4,7 +4,6 @@ import { createRetentionSetting } from '../src/retention-setting';
 import { createRequest } from '../src/request';
 import { RETENTION_DAYS } from '../../server/src/contract';
 
-// Only the Settings markup and the request module: no dashboard, listing or refresh.
 let dispose = () => {};
 afterEach(() => {
   dispose();
@@ -25,7 +24,6 @@ function mount(
     confirmDeletes: number;
   }) => Response | Promise<Response>,
 ) {
-  // jsdom has no showModal or close to spy on, so each mount supplies them.
   HTMLDialogElement.prototype.showModal = function () {
     this.open = true;
   };
@@ -56,7 +54,6 @@ function mount(
     onSaved,
     visible: () => true,
   });
-  // The dashboard's first listing.
   setting.listed(undefined);
   dispose = setting.destroy;
   const saves = () =>

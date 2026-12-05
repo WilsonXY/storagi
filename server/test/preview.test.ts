@@ -6,12 +6,10 @@ import path from 'node:path';
 import { fixture } from './fixtures.js';
 import { upload } from './uploads.js';
 
-// CI installs ffmpeg, so there a missing one fails the test instead of skipping it.
 const skip =
   !process.env.CI &&
   spawnSync('ffmpeg', ['-version']).status !== 0 &&
   'ffmpeg is not installed, so previews cannot be made';
-// Synthetic media from ffmpeg's own test pattern.
 async function media(dir: string, name: string, args: string[]) {
   const file = path.join(dir, name);
   execFileSync('ffmpeg', ['-v', 'error', '-f', 'lavfi', ...args, file]);
@@ -38,7 +36,6 @@ test('previews need a session, a finished upload of an image or video, and GET',
       ).status,
       405,
     );
-    // Without ffmpeg on PATH the route fails cleanly, so the dashboard falls back to the original.
     const saved = process.env.PATH;
     process.env.PATH = '';
     try {
@@ -55,7 +52,6 @@ test('previews need a session, a finished upload of an image or video, and GET',
   }
 });
 
-// One fixture and small sources keep CPU low, since other test files run alongside with tight timing.
 test(
   'images become a small WebP, videos a short MP4, and other content fails cleanly',
   { skip },
@@ -78,7 +74,6 @@ test(
           '-pix_fmt',
           'yuv420p',
         ]),
-        // A real video in MPEG-TS, which ffmpeg would convert without the format whitelist.
         ts = await media(f.dir, 'other.ts', ['-i', 'testsrc2', '-t', '1']);
       const image = await f.request(
         `/api/files/${await upload(f, png, 'Photo.PNG')}/preview`,
@@ -107,7 +102,6 @@ test(
         small.length < mp4.length / 2,
         `${small.length} of ${mp4.length}`,
       );
-      // The playlist points at the MPEG-TS video, so following it would succeed.
       const playlist = `#EXTM3U\n#EXT-X-TARGETDURATION:1\n#EXTINF:1,\n${path.join(f.dir, 'other.ts')}\n#EXT-X-ENDLIST\n`;
       for (const [data, name] of [
         ['not an image', 'fake.png'],
@@ -133,7 +127,6 @@ test('at most two previews transcode at once, and failed or cancelled ones free 
   const f = await fixture(1000),
     saved = process.env.PATH;
   try {
-    // A stand-in ffmpeg that takes a second and then fails with no output; exec keeps it one process, like ffmpeg.
     await writeFile(path.join(f.dir, 'ffmpeg'), '#!/bin/sh\nexec sleep 1\n');
     await chmod(path.join(f.dir, 'ffmpeg'), 0o755);
     process.env.PATH = `${f.dir}:${saved}`;
@@ -152,7 +145,6 @@ test('at most two previews transcode at once, and failed or cancelled ones free 
     await new Promise((r) => setTimeout(r, 200));
     abort.abort();
     assert.equal(await cancelled, 'aborted');
-    // The server kills the cancelled ffmpeg on disconnect; give it a moment to see the close.
     await new Promise((r) => setTimeout(r, 200));
     assert.deepEqual(await Promise.all([get(), get()]), [422, 422]);
   } finally {

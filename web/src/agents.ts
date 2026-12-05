@@ -6,11 +6,9 @@ import type {
   PairingRequest,
   Scope,
 } from '../../server/src/contract';
-// Settings › Agents: pair a CLI by its short code, list and disconnect agents.
 const CODE = /[^BCDFGHJKLMNPQRSTVWXZ]/g;
 export const normalizeCode = (value: string) =>
   value.toUpperCase().replace(CODE, '');
-// Plain words for the scopes an agent asks for.
 export function access(scopes: string[]) {
   const pick = (...pairs: [Scope, string][]) =>
     pairs
@@ -36,7 +34,6 @@ export function access(scopes: string[]) {
       what: row.what[0].toUpperCase() + row.what.slice(1),
     }));
 }
-// One row per permission group: a tick or cross, the group, and its actions.
 function permissions(scopes: string[]) {
   const svg = 'http://www.w3.org/2000/svg';
   return access(scopes).flatMap(({ allowed, label, what }) => {
@@ -121,7 +118,7 @@ export function createAgents(root: HTMLElement, request: Request) {
     }
   });
   listen(input, 'input', () => {
-    clearSaved(); // a new code right after Approve must not be collapsed away
+    clearSaved();
     say();
     render();
   });
@@ -180,8 +177,6 @@ export function createAgents(root: HTMLElement, request: Request) {
       render();
       tick.classList.add('is-saved');
       connect.focus();
-      // Collapse after the flash, keeping any status the list refresh set and
-      // leaving focus alone unless it would vanish with the code form.
       savedTimer = setTimeout(() => {
         const lost =
           form.contains(document.activeElement) ||
@@ -253,7 +248,6 @@ export function createAgents(root: HTMLElement, request: Request) {
         method: 'DELETE',
       });
     } catch (error) {
-      // 404: someone else already disconnected it, so the refresh is enough.
       if ((error as { status?: number }).status !== 404) {
         off.disabled = false;
         return say(message(error));
@@ -273,7 +267,6 @@ export function createAgents(root: HTMLElement, request: Request) {
   });
   render();
   return {
-    // Entering Settings starts from the resting card.
     reset() {
       if (!form.hidden) expand(false, false);
       void show(false);

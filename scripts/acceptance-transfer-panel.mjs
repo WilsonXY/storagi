@@ -1,4 +1,3 @@
-// Synthetic service only. Start web's test:preview on loopback before running.
 // STORAGI_PREVIEW_URL=http://127.0.0.1:5192 node scripts/acceptance-transfer-panel.mjs
 import assert from 'node:assert/strict';
 import { mkdir, writeFile } from 'node:fs/promises';
@@ -40,7 +39,6 @@ try {
   async function animateToggle() {
     const transitions = await page.evaluate(async () => {
       document.querySelector('#nav-transfers').click();
-      // Force style resolution while the opening/closing transition is running.
       getComputedStyle(document.querySelector('#details')).opacity;
       await new Promise(requestAnimationFrame);
       return document
@@ -128,7 +126,6 @@ try {
     const settings = page.locator('#nav-settings');
     if (!(await settings.isVisible())) await page.locator('#menu-btn').click();
     await settings.click();
-    // Retention checks the exact edge at 1440/390px; retain the distinct intermediate bound.
     if (width === 1000) {
       const bounds = await toggle.boundingBox();
       assert.ok(
@@ -172,7 +169,6 @@ try {
     assert.match(await page.locator('#tr-list').innerText(), /On your shelf/);
     await toggle.click();
     await expanded(false);
-    // Force the browser-owned download path, as used on browsers without a save picker.
     await page.evaluate(() => {
       window.showSaveFilePicker = undefined;
     });

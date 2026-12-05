@@ -43,7 +43,6 @@ after(async () => {
 });
 
 let homes = 0;
-// A fresh config home per scenario; returns the env for the CLI and the config path.
 async function home() {
   const config = path.join(dir, 'home-' + ++homes);
   await mkdir(config);
@@ -103,7 +102,6 @@ async function codeFrom(child: ReturnType<typeof cli>) {
   }
 }
 
-// Logs in through the real pairing flow, approving as the owner.
 async function login(
   env: Record<string, string>,
   extra: string[] = [],
@@ -142,7 +140,6 @@ test('login pairs end to end and stores a private config', async () => {
     ),
   );
   assert.match(prompt, /expires/i);
-  // Still pending: the CLI keeps polling and saves nothing until the owner approves.
   await new Promise((r) => setTimeout(r, 100));
   await assert.rejects(stat(file), { code: 'ENOENT' });
   const lookup = await ownerPost('/api/agent/pairings/lookup', { userCode });
@@ -164,7 +161,6 @@ test('login pairs end to end and stores a private config', async () => {
     assert.equal((await stat(file)).mode & 0o777, 0o600);
     assert.equal((await stat(path.dirname(file))).mode & 0o777, 0o700);
   }
-  // Written through a temporary file that is renamed into place.
   assert.deepEqual(await readdir(path.dirname(file)), ['config.json']);
 
   const status = await run(['status'], { env });
@@ -173,7 +169,6 @@ test('login pairs end to end and stores a private config', async () => {
   assert.equal(status.stdout, `Connected to ${f.config.origin}\n`);
   assert.equal(status.stderr, '');
   const json = await run(['status', '--json'], { env });
-  // A shelf without a release version sends none: shelfVersion is null and nothing warns.
   assert.deepEqual(JSON.parse(json.stdout), {
     url: f.config.origin,
     connected: true,
@@ -182,7 +177,6 @@ test('login pairs end to end and stores a private config', async () => {
   });
   assert.equal(json.stderr, '');
 
-  // A named login with --json reports the agent but never the token.
   const { env: env2, file: file2 } = await home();
   const named = await login(env2, ['--name', 'Robot', '--json']);
   const body = JSON.parse(named.stdout);
@@ -229,7 +223,6 @@ test(
 
 test('a save failure after approval names the agent to disconnect', async () => {
   const { env, file } = await home();
-  // The config folder's path is taken by a file, so saving must fail after approval.
   await writeFile(path.dirname(file), 'not a folder');
   const child = cli(
     ['login', '--url', f.config.origin, '--name', 'save fails'],
@@ -369,7 +362,6 @@ test('push, ls and pull files, refusing to overwrite', async () => {
   assert.match(line, /MB/);
   assert.match(line, /\d{4}-\d{2}-\d{2}/);
 
-  // pull into the current directory, then refuse to overwrite.
   const into = path.join(dir, 'pulls');
   await mkdir(into);
   const pulled = await run(['pull', files[0].id, '--json'], { env, cwd: into });
@@ -395,7 +387,6 @@ test('push, ls and pull files, refusing to overwrite', async () => {
     await readFile(path.join(into, 'note one.txt'), 'utf8'),
     'hello shelf\n',
   );
-  // -o names a file or a directory.
   const named = path.join(dir, 'renamed.txt');
   assert.equal(
     (await run(['pull', files[1].id, '-o', named], { env })).code,
@@ -445,7 +436,6 @@ test('pull sanitizes server-provided names', async () => {
     assert.equal(await readFile(path.join(into, name), 'utf8'), body);
   }
   assert.ok((await readdir(into)).every((name) => !name.startsWith('.')));
-  // The printed target is cleaned of terminal control characters.
   if (process.platform !== 'win32') {
     const target = path.join(into, 'esc\x1b[31mred\x9b.txt');
     const printed = await run(['pull', odd, '-o', target], { env });
@@ -502,7 +492,6 @@ test('STORAGI_URL and STORAGI_TOKEN override the config file', async () => {
   });
   assert.equal(listed.code, 0, listed.stderr);
   assert.ok(Array.isArray(JSON.parse(listed.stdout).files));
-  // The environment token wins over a stale one in the file.
   await writeFile(
     file,
     JSON.stringify({ url, token: 'stgi_' + 'A'.repeat(43) }),
@@ -562,7 +551,6 @@ test('a shelf with another version warns once on stderr, leaving stdout and exit
     assert.equal(listed.code, 0, listed.stderr);
     assert.deepEqual(JSON.parse(listed.stdout), { files: [] });
     assert.equal(listed.stderr, warning);
-    // An upload makes several requests and still warns once.
     const small = path.join(dir, 'versioned.txt');
     await writeFile(small, 'v\n');
     const pushed = await run(['push', small, '--json'], { env });
@@ -583,7 +571,6 @@ test('a shelf with another version warns once on stderr, leaving stdout and exit
       shelfVersion: '1.4.0',
     });
     assert.equal(json.stderr, warning);
-    // A rejected token still warns, and still exits 3.
     const rejected = await run(['ls'], {
       env: { ...env, STORAGI_TOKEN: 'stgi_' + 'A'.repeat(43) },
     });
@@ -617,11 +604,9 @@ test('a shelf with the same version does not warn', async () => {
 test(
   'update installs the package from the shelf with npm, passing its exit status through',
   {
-    // On Windows update runs the npm beside node.exe, not the fake one on PATH.
     skip: process.platform === 'win32',
   },
   async () => {
-    // A fake npm first on PATH prints its arguments and exits with $FAKE_NPM_EXIT.
     const bin = path.join(dir, 'fake-bin');
     await mkdir(bin, { recursive: true });
     await writeFile(
@@ -648,7 +633,6 @@ test(
     assert.match(result.stderr, /npm says hi/);
     result = await update({ STORAGI_URL: shelf, FAKE_NPM_EXIT: '7' });
     assert.equal(result.code, 7);
-    // The saved URL works without a token being needed.
     const { env: saved, file } = await home();
     await mkdir(path.dirname(file), { recursive: true });
     await writeFile(file, JSON.stringify({ url: shelf }));
@@ -657,7 +641,6 @@ test(
     });
     assert.equal(result.code, 0, result.stderr);
     assert.deepEqual(JSON.parse(result.stdout)[3], shelf + '/cli/storagi.tgz');
-    // No URL, an unsafe URL, --json or arguments are refused before npm runs.
     result = await update({});
     assert.equal(result.code, 3);
     assert.match(result.stderr, /storagi login/);
@@ -682,7 +665,6 @@ test('no output ever contains a token or device secret', () => {
 });
 
 test('every runtime dependency is bundled into the package', async () => {
-  // The shelf's package must install without fetching anything from the registry.
   const pkg = JSON.parse(
     await readFile(new URL('../package.json', import.meta.url), 'utf8'),
   );

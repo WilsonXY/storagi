@@ -1,7 +1,3 @@
-// Real built dashboard/service; synthetic signed identities, Text and empty file fixtures only.
-// npm run build --prefix web
-// TMPDIR="$HOME/.cache/storagi/tmp" server/node_modules/.bin/tsx --test scripts/acceptance-retention-browser.test.ts
-// Optional local playwright-core and Chromium: see acceptance-browser.mjs.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { once } from 'node:events';
@@ -719,7 +715,6 @@ test('shared file/Text retention uses one Settings policy, atomic saves and nati
       .waitFor({ state: 'detached' });
     await page.emulateMedia({ reducedMotion: 'no-preference' });
 
-    // A separate, unaltered recording shows the real one-shot timing and replay.
     const recording = await browser.newContext({
       viewport: { width: 728, height: 640 },
       reducedMotion: 'reduce',

@@ -77,7 +77,6 @@ test('return threshold measures time away, and a call during a fetch gets one fr
   expect(ar.busy).toBe(true);
   release();
   await a;
-  // A call made while a fetch is in flight gets one fresh fetch afterwards, so it never adopts a stale answer; extra calls share it.
   await vi.advanceTimersByTimeAsync(0);
   expect(fetcher).toHaveBeenCalledTimes(3);
   release();
@@ -183,7 +182,6 @@ test('window focus after more than 10 s away refreshes once; a brief blur does n
   window.dispatchEvent(new Event('focus'));
   await vi.advanceTimersByTimeAsync(0);
   expect(fetcher).not.toHaveBeenCalled();
-  // Away time starts at blur, even if the tab is hidden later; returning fires visibility and focus but fetches once.
   window.dispatchEvent(new Event('blur'));
   await vi.advanceTimersByTimeAsync(6000);
   visible = false;

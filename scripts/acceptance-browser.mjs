@@ -1,4 +1,3 @@
-// MOCKED proof only. Start web's documented test:preview first.
 // npm install --prefix ~/.cache/storagi/browser-harness playwright-core
 // TMPDIR=~/.cache/storagi/tmp node scripts/acceptance-browser.mjs
 import assert from 'node:assert/strict';
@@ -345,7 +344,6 @@ try {
           const name = `resume-auth-${status}.bin`;
           const source = `${artifacts}/${name}`;
           await writeFile(source, Buffer.alloc(24 * 1024 ** 2, status % 251));
-          // Hold later chunks at the browser boundary so pause is deterministic on fast loopback.
           let release;
           const gate = new Promise((resolve) => {
             release = resolve;
@@ -580,7 +578,6 @@ try {
           .getByRole('link', { name: /Continue with Google/ })
           .waitFor();
         assert.equal(await page.locator('#picker').count(), 0);
-        // Wait past the mock's 600ms chunk delay to observe stopped queue behavior.
         await page.waitForTimeout(1500);
         const state = await (await fetch(`${base}/__test/state`)).json();
         assert.equal(state.authenticated, false);

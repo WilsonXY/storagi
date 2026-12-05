@@ -13,8 +13,6 @@ updates:
     schedule:
       interval: weekly
     open-pull-requests-limit: 5
-    # Major updates are planned tasks, not weekly PRs; this also keeps @types/node
-    # on the deployed Node major (22). Security updates are not affected.
     ignore:
       - dependency-name: '*'
         update-types: ['version-update:semver-major']

@@ -33,15 +33,14 @@ test('formats IEC bytes, rates, durations and identifiers', () => {
 });
 
 test('uses local calendar days and clock across midnight and DST in America/New_York', () => {
-  // The test runner is started with TZ=America/New_York; this also catches fixed UTC+8 ports.
   expect(Intl.DateTimeFormat().resolvedOptions().timeZone).toBe(
     'America/New_York',
   );
-  const now = new Date('2026-03-09T04:30:00Z'); // 00:30 after the spring DST day
+  const now = new Date('2026-03-09T04:30:00Z');
   expect(clock(now)).toBe('00:30');
   expect(finishAt(60, () => +now)).toBe('00:31');
   expect(relDay('2026-03-09T04:01:00Z', now)).toBe('Today');
-  expect(relDay('2026-03-08T05:01:00Z', now)).toBe('Yesterday'); // only 22h29 ago
+  expect(relDay('2026-03-08T05:01:00Z', now)).toBe('Yesterday');
   expect(relDay('2026-03-07T05:01:00Z', now)).toBe('Saturday');
   expect(relDay('2026-02-01T05:00:00Z', now)).toBe('1 Feb');
   expect(relDay('2026-03-10T04:00:00Z', now)).toBe('10 Mar');
