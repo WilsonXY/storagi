@@ -7,6 +7,7 @@ import {
 import type { Transfer } from './transfer-view';
 import { bytes } from './formatting';
 import { fileDrop } from './ui';
+import { CSRF_HEADER, needsCsrf, offline, sessionExpired } from './request';
 
 type Item = Transfer & { file: File; upload?: Upload };
 
@@ -61,7 +62,7 @@ export function setupTransfers(
       onShouldRetry(error) {
         const status = error.originalResponse?.getStatus() || 0;
         if (!stopped && status === 0) hooks.offline();
-        return !stopped && (status === 0 || (status >= 500 && status !== 507));
+        return !stopped && offline(status);
       },
       onBeforeRequest(request) {
         if (!allowedURL(request.getURL()))
@@ -69,21 +70,13 @@ export function setupTransfers(
             'The host returned an unsafe upload address. Transfer stopped.',
           );
         request.getUnderlyingObject().withCredentials = true;
-        if (
-          ['POST', 'PATCH', 'DELETE'].includes(
-            request.getMethod().toUpperCase(),
-          )
-        )
-          request.setHeader('X-CSRF-Token', csrfToken);
+        if (needsCsrf(request.getMethod()))
+          request.setHeader(CSRF_HEADER, csrfToken);
       },
       onAfterResponse(_request, response) {
-        if (
-          !stopped &&
-          response.getStatus() >= 500 &&
-          response.getStatus() !== 507
-        )
-          hooks.offline();
-        if (response.getStatus() === 401 || response.getStatus() === 403) {
+        const status = response.getStatus();
+        if (!stopped && status && offline(status)) hooks.offline();
+        if (sessionExpired(status)) {
           // Stop before tus treats a rejected resume HEAD as a missing upload and removes its URL.
           hooks.expired();
           throw new Error('Session expired. Sign in, then reselect this file.');
@@ -111,19 +104,18 @@ export function setupTransfers(
           (error as DetailedError).originalResponse?.getStatus() || 0;
         active = undefined;
         item.state = 'error';
-        item.message =
-          status === 401 || status === 403
-            ? 'Session expired. Sign in, then reselect this file.'
-            : status === 413 || status === 507
-              ? 'Not enough space. Delete a copy or wait for expiry, then retry.'
-              : status === 404 || status === 410
-                ? 'Unfinished copy expired. Retry to start a new copy.'
-                : 'Transfer interrupted. Check your connection, then retry.';
+        item.message = sessionExpired(status)
+          ? 'Session expired. Sign in, then reselect this file.'
+          : status === 413 || status === 507
+            ? 'Not enough space. Delete a copy or wait for expiry, then retry.'
+            : status === 404 || status === 410
+              ? 'Unfinished copy expired. Retry to start a new copy.'
+              : 'Transfer interrupted. Check your connection, then retry.';
         render(item);
         hooks.notice(item.message, true);
-        if (status === 401 || status === 403) hooks.expired();
+        if (sessionExpired(status)) hooks.expired();
         else {
-          if (!status || (status >= 500 && status !== 507)) hooks.offline();
+          if (offline(status)) hooks.offline();
           void pump();
         }
       },

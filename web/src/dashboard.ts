@@ -28,6 +28,7 @@ import { esc, blocks, blockCount, createToast } from './ui';
 import { createTextShelf } from './text-shelf';
 import { createAgents } from './agents';
 import { rowGestures } from './gestures';
+import { createRequest, offline as isOffline } from './request';
 export type ShelfFile = {
   id: string;
   name: string;
@@ -321,8 +322,7 @@ export async function createDashboard(
       if (
         failures.some(
           ({ reason }) =>
-            reason?.name !== 'AbortError' &&
-            (!reason?.status || reason.status >= 500),
+            reason?.name !== 'AbortError' && isOffline(reason?.status),
         )
       )
         setOffline(true);
@@ -332,7 +332,7 @@ export async function createDashboard(
   });
   async function inbox() {
     const result: Shelf = await (
-      await request('/api/files')
+      await request('/api/files', { listing: true })
     )
       .json()
       .catch((error) => {
@@ -378,73 +378,16 @@ export async function createDashboard(
     else if (!on) retry.stop();
     renderFresh();
   }
-  async function request(
-    path: string,
-    method = 'GET',
-    signal?: AbortSignal,
-    body?: unknown,
-    extraHeaders: Record<string, string> = {},
-  ) {
-    let response: Response;
-    try {
-      response = await dependencies.fetch(path, {
-        method,
-        credentials: 'same-origin',
-        headers:
-          method === 'GET'
-            ? extraHeaders
-            : {
-                'X-CSRF-Token': session.csrfToken,
-                ...(body === undefined
-                  ? {}
-                  : { 'Content-Type': 'application/json' }),
-              },
-        ...(body === undefined ? {} : { body: JSON.stringify(body) }),
-        keepalive: leaving,
-        ...(signal ? { signal } : {}),
-      });
-    } catch (error) {
-      if ((error as Error).name !== 'AbortError') setOffline(true);
-      throw error;
-    }
-    if (response.status === 401 || response.status === 403) {
-      locked(true);
-      throw new Error('Your session expired. Sign in again.');
-    }
-    if (response.status === 304 && path === '/api/texts' && method === 'GET') {
-      return response;
-    }
-    if (!response.ok) {
-      const body = await response.json().catch(() => ({}));
-      if (response.status >= 500) setOffline(true);
-      throw Object.assign(
-        new Error(
-          response.status === 404 || response.status === 410
-            ? path.startsWith('/api/texts/')
-              ? 'This text expired or was removed. Refresh your text shelf.'
-              : 'This copy has expired or was removed. Refresh your Inbox.'
-            : body.error ||
-                'The host could not complete that request. Please try again.',
-        ),
-        { status: response.status, deleteCount: body.deleteCount },
-      );
-    }
-    // Listings recover together, after their bodies have also been read.
-    if (method !== 'GET' || (path !== '/api/files' && path !== '/api/texts'))
-      setOffline(false);
-    return response;
-  }
-  const texts = createTextShelf(
-    root,
-    (path, method, body, headers) =>
-      request(path, method, undefined, body, headers),
-    toast,
-    () => auto.now(),
-  );
+  const request = createRequest({
+    fetch: dependencies.fetch,
+    csrf: () => session.csrfToken,
+    onLocked: () => locked(true),
+    onOffline: setOffline,
+    keepalive: () => leaving,
+  });
+  const texts = createTextShelf(root, request, toast, () => auto.now());
   cleanups.push(texts.destroy);
-  const agents = createAgents(root, (path, method, body) =>
-    request(path, method, undefined, body),
-  );
+  const agents = createAgents(root, request);
   cleanups.push(agents.destroy);
   function renderFresh() {
     if (!active) return;
@@ -656,7 +599,9 @@ export async function createDashboard(
         // All at once: only requests started before unload are sent.
         const results = await Promise.allSettled(
           ids.map((id) =>
-            request(`/api/files/${encodeURIComponent(id)}`, 'DELETE'),
+            request(`/api/files/${encodeURIComponent(id)}`, {
+              method: 'DELETE',
+            }),
           ),
         );
         results.forEach((result, i) => {
@@ -1129,8 +1074,10 @@ export async function createDashboard(
       }
       const response = await request(
         `/api/files/${encodeURIComponent(f.id)}/download`,
-        'GET',
-        controller.signal,
+        {
+          signal: controller.signal,
+          gone: 'This copy has expired or was removed. Refresh your Inbox.',
+        },
       );
       if (!response.body)
         throw new Error('This browser could not stream the download.');
@@ -1377,9 +1324,9 @@ export async function createDashboard(
     let saved = false;
     try {
       const result = await (
-        await request('/api/settings', 'PUT', undefined, {
-          retentionDays: days,
-          confirmDeletes,
+        await request('/api/settings', {
+          method: 'PUT',
+          body: { retentionDays: days, confirmDeletes },
         })
       ).json();
       if (!active) return;
@@ -1391,18 +1338,19 @@ export async function createDashboard(
       if (!active) return;
       const conflict = error as Error & {
         status?: number;
-        deleteCount?: number;
+        body?: { deleteCount?: number };
       };
+      const deleteCount = conflict.body?.deleteCount;
       if (
         conflict.status === 409 &&
-        Number.isSafeInteger(conflict.deleteCount) &&
-        conflict.deleteCount! > 0
+        Number.isSafeInteger(deleteCount) &&
+        deleteCount! > 0
       ) {
-        retentionProposal = { days, count: conflict.deleteCount! };
+        retentionProposal = { days, count: deleteCount! };
         $('#retention-title').textContent =
           `Change to ${days} ${days === 1 ? 'day' : 'days'}?`;
         $('#retention-note').textContent =
-          `${conflict.deleteCount} ${conflict.deleteCount === 1 ? 'item will' : 'items will'} be permanently deleted. Files on your devices are unchanged.`;
+          `${deleteCount} ${deleteCount === 1 ? 'item will' : 'items will'} be permanently deleted. Files on your devices are unchanged.`;
         retentionDialog.showModal();
         $('#retention-cancel').focus();
       } else $('#retention-status').textContent = conflict.message;
@@ -1585,7 +1533,7 @@ export async function createDashboard(
   });
   listen($('#signout-confirm'), 'click', async () => {
     try {
-      await request('/auth/logout', 'POST');
+      await request('/auth/logout', { method: 'POST' });
       if (active) locked();
     } catch (error) {
       if (active) {

@@ -1,10 +1,6 @@
 import { ago } from './formatting';
+import type { Request } from './request';
 // Settings › Agents: pair a CLI by its short code, list and disconnect agents.
-type Request = (
-  path: string,
-  method?: string,
-  body?: unknown,
-) => Promise<Response>;
 type Agent = { id: string; name: string; lastUsedAt: string | null };
 const CODE = /[^BCDFGHJKLMNPQRSTVWXZ]/g;
 export const normalizeCode = (value: string) =>
@@ -138,7 +134,10 @@ export function createAgents(root: HTMLElement, request: Request) {
     say();
     try {
       const found = await (
-        await request('/api/agent/pairings/lookup', 'POST', { userCode })
+        await request('/api/agent/pairings/lookup', {
+          method: 'POST',
+          body: { userCode },
+        })
       ).json();
       if (!alive || form.hidden) return;
       code = userCode;
@@ -166,7 +165,10 @@ export function createAgents(root: HTMLElement, request: Request) {
     busy = true;
     render();
     try {
-      await request('/api/agent/pairings/approve', 'POST', { userCode });
+      await request('/api/agent/pairings/approve', {
+        method: 'POST',
+        body: { userCode },
+      });
       if (!alive) return;
       busy = false;
       input.value = '';
@@ -240,10 +242,9 @@ export function createAgents(root: HTMLElement, request: Request) {
     off.disabled = true;
     say();
     try {
-      await request(
-        `/api/agents/${encodeURIComponent(off.dataset.agent!)}`,
-        'DELETE',
-      );
+      await request(`/api/agents/${encodeURIComponent(off.dataset.agent!)}`, {
+        method: 'DELETE',
+      });
     } catch (error) {
       // 404: someone else already disconnected it, so the refresh is enough.
       if ((error as { status?: number }).status !== 404) {

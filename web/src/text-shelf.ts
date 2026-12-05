@@ -1,18 +1,13 @@
 import { esc } from './ui';
 import { rowGestures } from './gestures';
 import { deferredDelete, GRACE_SECONDS } from './deferred-delete';
+import type { Request } from './request';
 type TextItem = {
   id: string;
   text: string;
   createdAt: string;
   expiresAt: string;
 };
-type Request = (
-  path: string,
-  method?: string,
-  body?: unknown,
-  headers?: Record<string, string>,
-) => Promise<Response>;
 const LIMIT = 64 * 1024;
 export function linkFor(text: string): string | null {
   const value = text.trim();
@@ -173,11 +168,11 @@ export function createTextShelf(
     render();
     const startedRevision = revision;
     try {
-      const response = etag
-        ? await request('/api/texts', 'GET', undefined, {
-            'If-None-Match': etag,
-          })
-        : await request('/api/texts');
+      const response = await request('/api/texts', {
+        headers: etag ? { 'If-None-Match': etag } : {},
+        notModified: true,
+        listing: true,
+      });
       const result =
         response.status === 304
           ? null
@@ -222,7 +217,10 @@ export function createTextShelf(
     $('#text-send-label').textContent = 'Sending…';
     error();
     try {
-      const result = await request('/api/texts', 'POST', { text });
+      const result = await request('/api/texts', {
+        method: 'POST',
+        body: { text },
+      });
       const item = (await result.json()) as TextItem;
       if (!alive) return;
       revision++;
@@ -333,11 +331,11 @@ export function createTextShelf(
     render();
     error();
     try {
-      await request(`/api/texts/${encodeURIComponent(id)}`, 'DELETE').catch(
-        (e) => {
-          if (e.status !== 404 && e.status !== 410) throw e;
-        },
-      );
+      await request(`/api/texts/${encodeURIComponent(id)}`, {
+        method: 'DELETE',
+      }).catch((e) => {
+        if (e.status !== 404 && e.status !== 410) throw e;
+      });
       if (!alive) return;
       const card = [
         ...$('#text-items').querySelectorAll<HTMLElement>('article'),
