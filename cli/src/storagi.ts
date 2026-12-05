@@ -24,7 +24,7 @@ import { parseArgs } from 'node:util';
 import { Upload } from 'tus-js-client';
 
 // The shelf's answers. The CLI is packed on its own, so these copy the server's
-// server/src/contract.ts; test/contract.test.ts fails the typecheck if they drift.
+// server/src/contract.ts; test/contract.typecheck.ts fails the typecheck if they drift.
 export type ShelfFile = {
   id: string;
   name: string;
@@ -52,6 +52,10 @@ export type PairedAgent = {
   scopes: string[];
   expiresAt: string;
 };
+export type PairingApproved = { agent: PairedAgent };
+export type TextListing = { texts: TextItem[] };
+// The part of GET /api/files the CLI reads.
+export type FileListing = { files: ShelfFile[] };
 
 const HELP = `Usage: storagi <command> [options]
 
@@ -262,7 +266,7 @@ async function login(values: { url?: string; name?: string }, asJSON: boolean) {
     if (response.status === 404) break;
     if (response.status !== 200)
       await failed(response.status, () => response.json());
-    const { agent } = (await response.json()) as { agent: PairedAgent };
+    const { agent } = (await response.json()) as PairingApproved;
     // A fresh private file renamed over the config: the token never sits in a looser file,
     // an interrupted write cannot truncate the config, and a symlink there is replaced, not followed.
     const file = configPath(),
@@ -543,7 +547,7 @@ async function main(argv: string[]) {
         await call(url + '/api/files' + query, {
           token,
         })
-      ).json()) as { files: ShelfFile[] };
+      ).json()) as FileListing;
       if (asJSON) return void out(JSON.stringify({ files }));
       for (const f of files)
         out(
@@ -566,7 +570,7 @@ async function main(argv: string[]) {
           ...json(token, { text }),
           ok: [201],
         })
-      ).json()) as { id: string };
+      ).json()) as TextItem;
       if (asJSON) out(JSON.stringify(item));
       else out(item.id);
       return;
@@ -579,7 +583,7 @@ async function main(argv: string[]) {
         await call(url + '/api/texts', {
           token,
         })
-      ).json()) as { texts: TextItem[] };
+      ).json()) as TextListing;
       if (asJSON) return void out(JSON.stringify({ texts }));
       for (const t of texts)
         out(

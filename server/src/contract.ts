@@ -1,6 +1,6 @@
 // The HTTP contract the dashboard (web/) and the CLI (cli/) read: response shapes and shared constants.
 // The server owns this file. web/ imports it directly (Vite bundles it); the CLI is packed alone, so it
-// keeps copies of the shapes it reads, and cli/test/contract.test.ts fails the typecheck when they drift.
+// keeps copies of the shapes it reads, and cli/test/contract.typecheck.ts fails the typecheck when they drift.
 // Keep it free of imports so every package can compile it. server/README.md documents each route.
 
 const scopes = [
@@ -12,7 +12,7 @@ const scopes = [
 export type Scope = (typeof scopes)[number];
 export const SCOPES: readonly string[] = scopes;
 // The Retention policy choices in days; the dashboard's picker offers exactly these.
-export const RETENTION_DAYS = [1, 7, 14, 30, 60, 90];
+export const RETENTION_DAYS: readonly number[] = [1, 7, 14, 30, 60, 90];
 // The largest Text, in UTF-8 bytes.
 export const TEXT_LIMIT = 64 * 1024;
 
@@ -55,6 +55,8 @@ export type TextItem = {
   expiresAt: string;
   source: string | null;
 };
+// GET /api/texts
+export type TextListing = { texts: TextItem[] };
 // POST /api/agent/pairings
 export type PairingStart = {
   userCode: string;
@@ -62,20 +64,20 @@ export type PairingStart = {
   expiresAt: string;
   interval: number;
 };
-// POST /api/agent/pairings/poll, once approved: `{agent}`
 export type PairedAgent = {
   id: string;
   name: string;
   scopes: string[];
   expiresAt: string;
 };
+// POST /api/agent/pairings/poll, once approved (202 `{status: 'pending'}` until then)
+export type PairingApproved = { agent: PairedAgent };
 // POST /api/agent/pairings/lookup
 export type PairingRequest = {
   name: string;
   scopes: string[];
   expiresAt: string;
 };
-// GET /api/agents: `{agents}`
 export type ConnectedAgent = {
   id: string;
   name: string;
@@ -84,3 +86,5 @@ export type ConnectedAgent = {
   expiresAt: string;
   lastUsedAt: string | null;
 };
+// GET /api/agents
+export type AgentListing = { agents: ConnectedAgent[] };

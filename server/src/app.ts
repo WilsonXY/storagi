@@ -16,9 +16,12 @@ import { Agents, type Agent } from './agents.js';
 import {
   SCOPES,
   previewKind,
+  type AgentListing,
   type FileListing,
+  type PairingApproved,
   type Scope,
   type TextItem,
+  type TextListing,
 } from './contract.js';
 import { shelfLifecycle } from './shelf.js';
 export type AppOptions = {
@@ -620,7 +623,7 @@ export async function createApp(config: Config, options: AppOptions = {}) {
       limit: 4096,
       handle: async ({ req, res, limit }) => {
         const agent = agents.poll(await readJSON(req, limit, 'pairing'));
-        if (agent) json(res, 200, { agent });
+        if (agent) json(res, 200, { agent } satisfies PairingApproved);
         else json(res, 202, { status: 'pending' });
       },
     },
@@ -699,7 +702,8 @@ export async function createApp(config: Config, options: AppOptions = {}) {
       method: ['GET'],
       path: '/api/agents',
       access: 'owner',
-      handle: ({ res }) => json(res, 200, { agents: agents.list() }),
+      handle: ({ res }) =>
+        json(res, 200, { agents: agents.list() } satisfies AgentListing),
     },
     {
       method: ['DELETE'],
@@ -754,7 +758,10 @@ export async function createApp(config: Config, options: AppOptions = {}) {
         if (req.headers['if-none-match'] === etag) {
           res.writeHead(304);
           res.end();
-        } else json(res, 200, { texts: storage.texts().map(textJSON) });
+        } else
+          json(res, 200, {
+            texts: storage.texts().map(textJSON),
+          } satisfies TextListing);
       },
     },
     {
