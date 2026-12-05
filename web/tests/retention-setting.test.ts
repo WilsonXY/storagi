@@ -195,7 +195,7 @@ test('the open menu takes every key and Escape closes it; the picker owns its ow
   expect(document.activeElement).toBe(trigger);
 });
 
-test('after destroy a save that lands later is ignored and the menu no longer opens', async () => {
+test('after destroy a save that lands later is ignored', async () => {
   let land = (_: Response) => {};
   const { saves, onSaved, setting } = mount(
     () => new Promise<Response>((resolve) => (land = resolve)),
@@ -209,7 +209,18 @@ test('after destroy a save that lands later is ignored and the menu no longer op
   land(Response.json({ retentionDays: 30 }));
   await tick();
   expect(onSaved).not.toHaveBeenCalled();
+});
+
+test('after destroy the picker no longer answers clicks or keys', () => {
+  const { setting } = mount();
+  const trigger = document.querySelector<HTMLButtonElement>('#retention-days')!;
+  expect(trigger.disabled).toBe(false);
+  setting.destroy();
+  dispose = () => {};
   click('#retention-days');
+  trigger.dispatchEvent(
+    new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true }),
+  );
   expect(
     document.querySelector<HTMLElement>('#retention-options')!.hidden,
   ).toBe(true);

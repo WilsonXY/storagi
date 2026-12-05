@@ -131,7 +131,7 @@ test('after destroy the box is empty and hovering or pressing a name previews no
 test('a long press is dropped when a row gesture starts during it, and a row being deleted never previews', async () => {
   vi.useFakeTimers();
   const { box, state, fetcher, pointer, hover, leave } = mount(
-    ['notes.md'],
+    ['notes.md', 'todo.md'],
     text,
   );
   pointer('pointerdown', 'notes.md', 'touch');
@@ -146,11 +146,17 @@ test('a long press is dropped when a row gesture starts during it, and a row bei
   vi.advanceTimersByTime(1);
   expect(fetcher).toHaveBeenCalledTimes(1);
   leave();
+  // Counting down: neither the read one nor one never read previews or reads.
   state.counting.add('notes.md');
+  state.counting.add('todo.md');
   await hover('notes.md');
   expect(box.hidden).toBe(true);
-  pointer('pointerdown', 'notes.md', 'touch');
+  leave();
+  await hover('todo.md');
+  expect(box.hidden).toBe(true);
+  pointer('pointerdown', 'todo.md', 'touch');
   vi.advanceTimersByTime(500);
+  await Promise.resolve();
   expect(box.hidden).toBe(true);
   expect(fetcher).toHaveBeenCalledTimes(1);
 });
