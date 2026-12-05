@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { fixture } from './fixtures.js';
 import { findRoute } from '../src/app.js';
-import { SCOPES } from '../src/agents.js';
+import { SCOPES } from '../src/contract.js';
 
 type F = Awaited<ReturnType<typeof fixture>>;
 const ID = '00000000-0000-4000-8000-000000000000';

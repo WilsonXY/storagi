@@ -36,6 +36,8 @@ Unfinished transfers expire after 24 hours without a PATCH write; failed/interru
 
 Same-origin endpoints. Errors are JSON `{error: string}`; timestamps are ISO strings; IDs are UUIDs.
 
+The response shapes the dashboard and the CLI read, and the constants they share (agent scopes, retention choices, the Text size limit and which file names get a Hover preview), are in `src/contract.ts`. It has no imports, so the dashboard compiles and bundles it directly. The CLI is packed on its own and keeps copies of the shapes it reads; `cli/test/contract.typecheck.ts` fails the CLI typecheck when they drift, and `web/tests/retention-setting.test.ts` checks the Settings picker offers exactly the retention choices.
+
 Every request must carry the configured public `Host` (otherwise 400). Apart from sign-in, agent pairing and the CLI package, every `/api` and `/auth` request needs the owner session cookie (otherwise 401) or an agent token ([below](#agent-access-api)), and any of them except the Google sign-in navigations is rejected with 403 when its Fetch Metadata or `Origin` is cross-site. A cookie request that is not `GET`, `HEAD` or `OPTIONS`, including tus `POST`, `PATCH` and `DELETE`, also needs `X-CSRF-Token` and the exact configured `Origin` (otherwise 403). The login-only public shell is allowed; unauthenticated file endpoints never return file data. There is no production test-auth route, default credential or first-visitor owner enrollment ([ADR 0005](../docs/adr/0005-owner-only-google-sign-in.md)).
 
 ### Session and sign-in

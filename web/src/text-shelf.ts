@@ -2,13 +2,11 @@ import { esc } from './ui';
 import { rowGestures } from './gestures';
 import { deleteQueue, GRACE_SECONDS } from './deferred-delete';
 import type { Request } from './request';
-type TextItem = {
-  id: string;
-  text: string;
-  createdAt: string;
-  expiresAt: string;
-};
-const LIMIT = 64 * 1024;
+import {
+  TEXT_LIMIT as LIMIT,
+  type TextItem,
+  type TextListing,
+} from '../../server/src/contract';
 export function linkFor(text: string): string | null {
   const value = text.trim();
   if (/[\s\u0000-\u001f\u007f]/.test(value)) return null;
@@ -64,7 +62,7 @@ export function createTextShelf(
     draft.style.height = `${Math.min(draft.scrollHeight + draft.offsetHeight - draft.clientHeight, 240)}px`;
     const size = new TextEncoder().encode(draft.value).length;
     $('#text-count').textContent =
-      `${(size / 1024).toLocaleString(undefined, { maximumFractionDigits: 1 })} / 64 KiB`;
+      `${(size / 1024).toLocaleString(undefined, { maximumFractionDigits: 1 })} / ${LIMIT / 1024} KiB`;
     send.disabled = sending || !draft.value.trim() || size > LIMIT;
     draft.setAttribute('aria-invalid', String(size > LIMIT));
     $('#text-count').classList.toggle('text-over-limit', size > LIMIT);
@@ -182,7 +180,7 @@ export function createTextShelf(
       const result =
         response.status === 304
           ? null
-          : ((await response.json()) as { texts: TextItem[] });
+          : ((await response.json()) as TextListing);
       if (!alive || revision !== startedRevision) return;
       if (refreshError) error();
       if (result) {

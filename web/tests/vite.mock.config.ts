@@ -3,17 +3,16 @@ import { defineConfig, type Plugin } from 'vite';
 import { randomUUID } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import type { IncomingMessage, ServerResponse } from 'node:http';
+import {
+  SCOPES,
+  type AgentListing,
+  type ConnectedAgent,
+  type ShelfFile,
+} from '../../server/src/contract';
 
 const GiB = 1024 ** 3;
 const csrf = 'synthetic-preview-csrf';
-type Copy = {
-  id: string;
-  name: string;
-  size: number;
-  uploadedAt: string;
-  expiresAt: string;
-  data?: Buffer;
-};
+type Copy = ShelfFile & { data?: Buffer };
 type Partial = { name: string; size: number; offset: number; chunks: Buffer[] };
 let authenticated = true;
 let offline = false;
@@ -22,8 +21,20 @@ let failure = 0;
 let resumeAuthFailure = 0;
 const uploadRequests: { method: string; path: string; offset?: string }[] = [];
 let files: Copy[] = [];
-type Agent = { id: string; name: string; lastUsedAt: string | null };
-let agents: Agent[] = [];
+let agents: ConnectedAgent[] = [];
+// A connected agent as the real server lists it, holding every scope for a month.
+const agent = (
+  id: string,
+  name: string,
+  lastUsedAt: string | null,
+): ConnectedAgent => ({
+  id,
+  name,
+  scopes: [...SCOPES],
+  createdAt: new Date().toISOString(),
+  expiresAt: new Date(Date.now() + 30 * 86400000).toISOString(),
+  lastUsedAt,
+});
 // The one synthetic pairing code the preview accepts.
 const pairing = { userCode: 'BCDFGHJK', name: 'desk Codex' };
 const partials = new Map<string, Partial>();
@@ -36,12 +47,12 @@ function reset() {
   partials.clear();
   uploadRequests.length = 0;
   agents = [
-    {
-      id: 'agent-1',
-      name: 'laptop Claude',
-      lastUsedAt: new Date(Date.now() - 2 * 60000).toISOString(),
-    },
-    { id: 'agent-2', name: 'build box', lastUsedAt: null },
+    agent(
+      'agent-1',
+      'laptop Claude',
+      new Date(Date.now() - 2 * 60000).toISOString(),
+    ),
+    agent('agent-2', 'build box', null),
   ];
   files = [
     ['studio-walkthrough.mp4', 2.4 * GiB],
@@ -55,6 +66,7 @@ function reset() {
     size: Math.round(Number(size)),
     uploadedAt: new Date(Date.now() - i * 86400000).toISOString(),
     expiresAt: new Date(Date.now() + (30 - i) * 86400000).toISOString(),
+    source: null,
   }));
 }
 reset();
@@ -166,7 +178,7 @@ async function handle(
         ),
     });
   if (path === '/api/agents' && method === 'GET')
-    return send(response, 200, { agents });
+    return send(response, 200, { agents } satisfies AgentListing);
   const agentMatch = path.match(/^\/api\/agents\/([^/]+)$/);
   if (agentMatch && method === 'DELETE') {
     const before = agents.length;
@@ -181,14 +193,14 @@ async function handle(
     const { userCode } = JSON.parse((await body(request)).toString());
     if (userCode !== pairing.userCode)
       return send(response, 404, { error: 'Unknown or expired code.' });
-    const scopes = ['files:read', 'files:write', 'text:read', 'text:write'];
+    const scopes = [...SCOPES];
     if (path.endsWith('/lookup'))
       return send(response, 200, {
         name: pairing.name,
         scopes,
         expiresAt: new Date(Date.now() + 600000).toISOString(),
       });
-    agents.unshift({ id: randomUUID(), name: pairing.name, lastUsedAt: null });
+    agents.unshift(agent(randomUUID(), pairing.name, null));
     return send(response, 200, { name: pairing.name, scopes });
   }
   if (path === '/api/files')
@@ -250,6 +262,7 @@ async function handle(
           data: Buffer.alloc(0),
           uploadedAt: new Date(now).toISOString(),
           expiresAt: new Date(now + 30 * 86400000).toISOString(),
+          source: null,
         });
         partials.delete(id);
       }
@@ -284,6 +297,7 @@ async function handle(
           data: Buffer.concat(partial.chunks),
           uploadedAt: new Date(now).toISOString(),
           expiresAt: new Date(now + 30 * 86400000).toISOString(),
+          source: null,
         });
         partials.delete(id);
       }
@@ -313,7 +327,12 @@ const mockService: Plugin = {
 export default defineConfig({
   server: {
     host: '127.0.0.1',
-    fs: { allow: [fileURLToPath(new URL('..', import.meta.url))] },
+    fs: {
+      allow: [
+        fileURLToPath(new URL('..', import.meta.url)),
+        fileURLToPath(new URL('../../server/src/contract.ts', import.meta.url)),
+      ],
+    },
   },
   plugins: [mockService],
 });

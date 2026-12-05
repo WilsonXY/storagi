@@ -1,18 +1,9 @@
 import { previewPref } from './preferences';
+import { previewKind } from '../../server/src/contract';
 // Resting the mouse on (or long pressing) an image, video or text row previews it. Images and videos load the server's small re-encoded copy; if that fails, the original once.
 // Browsers sniff <img> and <video> content, so the download URL works despite its octet-stream type.
 
-export function previewKind(name: string) {
-  return /\.(png|jpe?g|gif|webp|avif|bmp|ico)$/i.test(name)
-    ? 'image'
-    : /\.(mp4|m4v|webm|mov)$/i.test(name)
-      ? 'video'
-      : /\.(txt|md|markdown|log|csv|tsv|json|xml|ya?ml|toml|ini|conf|cfg|sh|py|js|ts|jsx|tsx|css|html?|c|h|cpp|java|go|rs|rb|php|sql)$/i.test(
-            name,
-          )
-        ? 'text'
-        : undefined;
-}
+export { previewKind };
 // Previews the Inbox rows inside `groups`, in `previewBox`.
 export function createHoverPreview(
   groups: HTMLElement,

@@ -31,21 +31,10 @@ import { rowGestures } from './gestures';
 import { createRequest, offline as isOffline } from './request';
 import { createRetentionSetting } from './retention-setting';
 import { createHoverPreview, previewKind } from './hover-preview';
-export type ShelfFile = {
-  id: string;
-  name: string;
-  size: number;
-  uploadedAt: string;
-  expiresAt: string;
-};
-type Shelf = {
-  retentionDays?: number;
-  files: ShelfFile[];
-  textCount?: number;
-  usedBytes: number;
-  reservedBytes: number;
-  budgetBytes: number;
-};
+import type { FileListing, ShelfFile } from '../../server/src/contract';
+// The policy and Text count are unknown until the first listing.
+type Shelf = Omit<FileListing, 'retentionDays' | 'textCount'> &
+  Partial<FileListing>;
 type Writable = {
   write: (chunk: Uint8Array) => Promise<void>;
   close: () => Promise<void>;
