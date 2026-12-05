@@ -11,7 +11,11 @@ const METHODS = ['GET', 'HEAD', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'];
 const NEAR_MISSES = [
   '/api/unknown',
   `/api/files/${ID}/download/x`,
-  `/api/files/${ID.toUpperCase().replace('-4', '-A')}`,
+  '/api/files/00000000-0000-A000-8000-000000000000',
+  '/api/files/',
+  `/api/texts/${ID}/`,
+  `/api/texts/${ID}/x`,
+  `/api/uploads/${ID}/x`,
   '/apifoo',
   '/auth/other',
 ];
@@ -218,6 +222,12 @@ test("an agent token missing a route's scope gets 403 there, even holding every 
           headers: { authorization: 'Bearer ' + token },
         });
         assert.equal(response.status, 403, show(call));
+        if (call.method !== 'HEAD')
+          assert.equal(
+            (await response.json()).error,
+            'Agent tokens cannot use this route',
+            show(call),
+          );
       }
     }
   } finally {
@@ -228,20 +238,26 @@ test("an agent token missing a route's scope gets 403 there, even holding every 
 test('a cross-site request reaches only the Google sign-in routes', async () => {
   const f = await fixture();
   try {
-    for (const call of calls(f)) {
-      if (call.route?.crossSite) continue;
-      const response = await f.request(call.path, {
-        method: call.method,
-        headers: { ...f.headers, origin: 'https://elsewhere.example' },
-      });
-      assert.equal(response.status, 403, show(call));
-      if (call.method !== 'HEAD')
-        assert.equal(
-          (await response.json()).error,
-          'Same-origin requests required',
-          show(call),
-        );
-    }
+    // Either sign of another site is enough on its own.
+    for (const crossSite of [
+      { origin: 'https://elsewhere.example' },
+      { 'sec-fetch-site': 'cross-site' },
+    ] as Record<string, string>[])
+      for (const call of calls(f)) {
+        if (call.route?.crossSite) continue;
+        const response = await f.request(call.path, {
+          method: call.method,
+          headers: { ...f.headers, ...crossSite },
+        });
+        const what = `${show(call)} ${Object.keys(crossSite)[0]}`;
+        assert.equal(response.status, 403, what);
+        if (call.method !== 'HEAD')
+          assert.equal(
+            (await response.json()).error,
+            'Same-origin requests required',
+            what,
+          );
+      }
   } finally {
     await f.close();
   }
