@@ -194,7 +194,7 @@ test('a DELETE that throws at once, or rejects with nothing, still counts as a f
   const { deletes, done } = setup(
     vi.fn((id: string) => {
       if (id === 'a') throw new Error('sync');
-      return Promise.reject(undefined);
+      return Promise.reject(id === 'b' ? undefined : 'not an Error');
     }),
   );
   deletes.queue(['a'], { done });
@@ -204,6 +204,37 @@ test('a DELETE that throws at once, or rejects with nothing, still counts as a f
   await vi.advanceTimersByTimeAsync(4000);
   expect(done.mock.lastCall![0]).toEqual([]);
   expect(done.mock.lastCall![1]).toBeInstanceOf(Error);
+  deletes.queue(['c'], { done });
+  await vi.advanceTimersByTimeAsync(4000);
+  expect(done.mock.lastCall![1]).toBeInstanceOf(Error);
+  expect(done.mock.lastCall![1].message).toMatch(/try again/);
+});
+
+test('a list torn down by its own render or done sends no DELETE and renders no more', async () => {
+  const remove = vi.fn(async (_id: string) => {});
+  // Showing Deleting is what tears this list down.
+  const deletes = deleteQueue({
+    remove,
+    render: () => {
+      if (deletes.get('a')?.state === 'deleting') deletes.destroy();
+    },
+  });
+  deletes.queue(['a']);
+  await vi.advanceTimersByTimeAsync(4000);
+  expect(remove).not.toHaveBeenCalled();
+  const render = vi.fn();
+  const other = deleteQueue({ remove, render });
+  let atDone = -1;
+  other.queue(['b'], {
+    done: () => {
+      atDone = render.mock.calls.length;
+      other.destroy();
+    },
+  });
+  await vi.advanceTimersByTimeAsync(4000);
+  expect(remove.mock.calls).toEqual([['b']]);
+  expect(atDone).toBeGreaterThan(0);
+  expect(render).toHaveBeenCalledTimes(atDone);
 });
 
 test('a bulk batch ending its grace does not re-render its hidden rows', async () => {

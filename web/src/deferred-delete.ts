@@ -52,17 +52,18 @@ export function deleteQueue({
         [404, 410].includes((result.reason as { status?: number })?.status!)
       )
         removed.push(batch.ids[i]);
-      // Whatever was thrown, a failure is reported as one.
+      // Whatever was thrown, a failure is reported as an Error with a message the list can show.
       else
         error ??=
-          result.reason ??
-          new Error(
-            'The host could not complete that request. Please try again.',
-          );
+          typeof result.reason?.message === 'string'
+            ? result.reason
+            : new Error(
+                'The host could not complete that request. Please try again.',
+              );
     });
     for (const id of batch.ids) batches.delete(id);
     batch.done?.(removed, error);
-    render();
+    if (!dead) render();
   }
   function undo(batch: Batch) {
     if (!batch.timer) return false;
