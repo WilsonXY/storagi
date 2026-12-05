@@ -55,11 +55,23 @@ test('Undo during the grace cancels the delete; after the grace it does nothing'
 });
 
 test('flush sends every delete still in its grace at once, ending the grace', async () => {
-  const { deletes, remove, tick } = setup();
+  const seen: unknown[] = [];
+  const { deletes, remove, tick, render } = setup(
+    vi.fn((id: string) => {
+      // Deleting is already shown when each DELETE starts, and Undo is gone.
+      seen.push([id, deletes.get(id)?.state, render.mock.calls.length]);
+      return new Promise<void>(() => {});
+    }),
+  );
   deletes.queue(['a']);
   deletes.queue(['b', 'c'], { bulk: true });
   deletes.flush();
   expect(remove.mock.calls).toEqual([['a'], ['b'], ['c']]);
+  expect(seen).toEqual([
+    ['a', 'deleting', 1],
+    ['b', 'deleting', 1],
+    ['c', 'deleting', 1],
+  ]);
   expect(deletes.undo('a')).toBe(false);
   deletes.flush();
   await vi.advanceTimersByTimeAsync(10_000);
@@ -94,19 +106,21 @@ test('any other failure restores that item, still deletes the rest and reports t
 });
 
 test('an item is never deleted twice: counting down or deleting, it cannot be queued again', async () => {
-  let finish!: () => void;
+  const finish: (() => void)[] = [];
   const { deletes, remove } = setup(
-    vi.fn(() => new Promise<void>((r) => (finish = r))),
+    vi.fn(() => new Promise<void>((r) => finish.push(r))),
   );
+  expect(deletes.queue(['d', 'd'])?.ids).toEqual(['d']);
   expect(deletes.queue(['a'])?.ids).toEqual(['a']);
   expect(deletes.queue(['a'])).toBeUndefined();
   expect(deletes.queue(['a', 'b'], { bulk: true })?.ids).toEqual(['b']);
   await vi.advanceTimersByTimeAsync(4000);
   expect(deletes.queue(['a'])).toBeUndefined();
+  expect(deletes.undo('a')).toBe(false);
   deletes.flush();
-  finish();
+  finish.forEach((f) => f());
   await vi.advanceTimersByTimeAsync(10_000);
-  expect(remove.mock.calls).toEqual([['a'], ['b']]);
+  expect(remove.mock.calls).toEqual([['d'], ['a'], ['b']]);
 });
 
 test('a bulk delete takes in earlier bulk batches still in their grace, with one fresh grace and one Undo', async () => {
@@ -174,4 +188,35 @@ test('destroy cancels the grace and silences deletes already sent', async () => 
   expect(done).not.toHaveBeenCalled();
   expect(render).toHaveBeenCalledOnce();
   expect(deletes.queue(['again'])).toBeUndefined();
+});
+
+test('a DELETE that throws at once, or rejects with nothing, still counts as a failure', async () => {
+  const { deletes, done } = setup(
+    vi.fn((id: string) => {
+      if (id === 'a') throw new Error('sync');
+      return Promise.reject(undefined);
+    }),
+  );
+  deletes.queue(['a'], { done });
+  await vi.advanceTimersByTimeAsync(4000);
+  expect(done).toHaveBeenLastCalledWith([], new Error('sync'));
+  deletes.queue(['b'], { done });
+  await vi.advanceTimersByTimeAsync(4000);
+  expect(done.mock.lastCall![0]).toEqual([]);
+  expect(done.mock.lastCall![1]).toBeInstanceOf(Error);
+});
+
+test('a bulk batch ending its grace does not re-render its hidden rows', async () => {
+  const { deletes, render } = setup();
+  deletes.queue(['a', 'b'], { bulk: true });
+  await vi.advanceTimersByTimeAsync(4000);
+  expect(render).toHaveBeenCalledOnce(); // only when the batch ends
+});
+
+test('after destroy nothing can be confirmed or queued', () => {
+  const { deletes } = setup();
+  deletes.destroy();
+  deletes.confirm('a');
+  expect(deletes.get('a')).toBeUndefined();
+  expect(deletes.queue(['a'])).toBeUndefined();
 });

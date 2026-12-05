@@ -36,7 +36,9 @@ export function deleteQueue({
     if (!batch.timer) return;
     stop(batch);
     batch.left = 0;
-    render();
+    // A bulk batch's rows are already hidden; re-rendering would only drop focus from another row.
+    if (!batch.bulk) render();
+    if (dead) return;
     // All at once: only requests started before unload are sent.
     const results = await Promise.allSettled(
       batch.ids.map(async (id) => remove(id)),
@@ -50,7 +52,13 @@ export function deleteQueue({
         [404, 410].includes((result.reason as { status?: number })?.status!)
       )
         removed.push(batch.ids[i]);
-      else error ??= result.reason;
+      // Whatever was thrown, a failure is reported as one.
+      else
+        error ??=
+          result.reason ??
+          new Error(
+            'The host could not complete that request. Please try again.',
+          );
     });
     for (const id of batch.ids) batches.delete(id);
     batch.done?.(removed, error);
@@ -78,7 +86,7 @@ export function deleteQueue({
     // Counting down or being deleted: never deleted a second time.
     has: (id: string) => batches.has(id),
     confirm(id: string) {
-      if (!batches.has(id)) confirming.add(id);
+      if (!dead && !batches.has(id)) confirming.add(id);
     },
     // Without an id, closes every confirmation.
     cancel(id?: string) {
@@ -90,7 +98,7 @@ export function deleteQueue({
       ids: string[],
       { bulk = false, done }: { bulk?: boolean; done?: Done } = {},
     ) {
-      ids = ids.filter((id) => !batches.has(id));
+      ids = [...new Set(ids)].filter((id) => !batches.has(id));
       if (dead || !ids.length) return;
       if (bulk)
         for (const old of new Set(batches.values()))

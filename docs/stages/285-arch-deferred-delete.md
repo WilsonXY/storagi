@@ -49,6 +49,8 @@ Commits: the `refactor(web)` commit and the `docs(stages)` commit on `t3/arch-2-
 - Full `npm run setup && npm run format:check && npm run check` on the remote box (it ran there, not the local fallback) on the tree committed as `2737492`: exit 0, so the format check, the server, web, cli, acceptance and deploy tests, the three type checks and the three builds all passed. Only the tail of the log was kept: it shows deploy 154/154 and the three builds; the other per-suite counts were cut off.
 - Not run: the CI browser checks (`scripts/acceptance-text-browser.test.ts`, which covers Text delete, and `scripts/acceptance-retention-browser.test.ts`) need a pinned Playwright Chromium and ffmpeg the box does not have. CI runs them on the PR.
 
+- After review (coordinator, stage 286): the branch was rebased twice onto the updated `t3/arch-1-web-client` (the web code under review did not change; only the request module's review fixes and records came in below it). Review fixes: duplicate ids in one `queue` call are dropped; any rejection, even a synchronous throw or `undefined`, is reported as a failure; nothing can be confirmed after `destroy`, and a render that destroys the queue stops the DELETEs; a bulk batch no longer re-renders its hidden rows when its grace ends (restoring the old focus behaviour for another row's open confirmation). Five new or extended tests in `web/tests/deferred-delete.test.ts` fail with the module reverted and pass with it; deferred-delete, dashboard and text-shelf tests 129/129 and `tsc --noEmit` passed on the remote box before the full check below.
+
 ## Findings and limitations
 
 Behaviour is unchanged as far as the tests and a line-by-line trace show. Three differences remain, none visible:
