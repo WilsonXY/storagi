@@ -12,7 +12,7 @@ import {
   type Sort,
   type SortKey,
 } from './sorting';
-import { deferredDelete, GRACE_SECONDS } from './deferred-delete';
+import { deleteQueue, GRACE_SECONDS } from './deferred-delete';
 import {
   motionPref,
   setMotionPref,
@@ -196,8 +196,7 @@ export async function createDashboard(
     photo.src = session.picture;
   }
   const app = $('#shelf-app'),
-    sel = new Selection(),
-    hidden = new Set<string>();
+    sel = new Selection();
   const isTextView = () =>
     app.dataset.view !== 'settings' && app.dataset.tab === 'text';
   const isInboxView = () =>
@@ -213,25 +212,33 @@ export async function createDashboard(
     sort: Sort = null,
     order: string[] = [],
     emptyMark = false;
-  const morph = new Map<
-    string,
-    {
-      state: 'confirm' | 'deleted' | 'deleting';
-      op?: ReturnType<typeof deferredDelete>;
-      left?: number;
-    }
-  >();
+  const renderRows = () => {
+    if (!active) return;
+    renderInbox();
+    renderSelection();
+  };
+  const deletes = deleteQueue({
+    remove: (id) =>
+      request(`/api/files/${encodeURIComponent(id)}`, { method: 'DELETE' }),
+    render: renderRows,
+    tick: (ids, seconds) => {
+      for (const id of ids) {
+        const c = Array.from(
+          root.querySelectorAll<HTMLElement>('[data-clock]'),
+        ).find((el) => el.dataset.clock === id);
+        if (c) c.textContent = `${seconds}s`;
+      }
+    },
+  });
+  // A bulk-deleted copy leaves the list during its grace; the toast holds its Undo.
+  const hidden = (id: string) => !!deletes.get(id)?.bulk;
   // A row counting down to its DELETE or sending it, inline or in a bulk batch: not selectable, and never deleted twice.
-  const counting = (id: string) =>
-    hidden.has(id) ||
-    ['deleted', 'deleting'].includes(morph.get(id)?.state ?? '');
+  const counting = deletes.has;
   // Checked live, because `order` (and the DOM) can lag a render behind while a swipe settles.
   const selectable = () => order.filter((id) => !counting(id));
-  const pending = new Set<ReturnType<typeof deferredDelete>>(),
-    bulkOps = new Map<ReturnType<typeof deferredDelete>, string[]>(),
-    downloads = new Set<() => void>();
+  const downloads = new Set<() => void>();
   cleanups.push(() => {
-    for (const op of pending) op.destroy();
+    deletes.destroy();
     for (const cancel of downloads) cancel();
   });
   // Refreshing or leaving during the grace counts as not undoing: send the DELETEs now, with keepalive so they outlive the page.
@@ -240,7 +247,7 @@ export async function createDashboard(
   listen(window, 'pagehide', () => {
     gestures.cancel();
     leaving = true;
-    for (const op of [...pending]) op.flush();
+    deletes.flush();
     texts.flush();
     leaving = false;
     closeToast();
@@ -414,7 +421,7 @@ export async function createDashboard(
     sortFiles(
       shelf.files.filter(
         (f) =>
-          !hidden.has(f.id) &&
+          !hidden(f.id) &&
           f.name
             .toLocaleLowerCase()
             .includes(
@@ -432,7 +439,7 @@ export async function createDashboard(
     if (!active || gestures?.busy()) return;
     const before = previewId && listOrder();
     const files = visible(),
-      all = shelf.files.filter((f) => !hidden.has(f.id));
+      all = shelf.files.filter((f) => !hidden(f.id));
     order = files.filter((f) => !counting(f.id)).map((f) => f.id);
     const focus = (document.activeElement as HTMLElement)?.dataset.key;
     const names = new Map<string, number>();
@@ -491,7 +498,7 @@ export async function createDashboard(
       n = esc(duplicate ? `${f.name} · copy ${shortId(f.id)}` : f.name),
       expired = +new Date(f.expiresAt) <= Date.now(),
       left = daysLeft(f),
-      state = morph.get(f.id),
+      state = deletes.get(f.id),
       [base, type] = splitName(f.name);
     const exp = expired ? 'Expired' : `${left} d left`,
       cls = expired ? 'gone' : left <= 3 ? 'soon' : '';
@@ -565,109 +572,41 @@ export async function createDashboard(
   }
   function deleteFiles(ids: string[], bulk = false) {
     if (!isInboxView()) return;
-    // A row already counting down keeps its own Undo; earlier bulk batches fold into this one, with one fresh grace.
-    ids = ids.filter((id) => !counting(id));
-    if (!ids.length) {
+    const batch = deletes.queue(ids, {
+      bulk,
+      done: (removed, error) => {
+        shelf.files = shelf.files.filter((f) => !removed.includes(f.id));
+        if (!active) return;
+        if (error) toast((error as Error).message);
+        void auto.now();
+      },
+    });
+    if (!batch) {
       if (bulk) sel.clear();
       return;
     }
-    if (bulk)
-      for (const [old, oldIds] of bulkOps) {
-        old.destroy();
-        pending.delete(old);
-        bulkOps.delete(old);
-        ids = [...oldIds, ...ids];
-      }
-    const restore = () => {
-      pending.delete(op);
-      bulkOps.delete(op);
-      for (const id of ids) {
-        hidden.delete(id);
-        morph.delete(id);
-      }
-      if (active) {
-        renderInbox();
-        renderSelection();
-      }
-    };
-    if (bulk) for (const id of ids) hidden.add(id);
-    const op = deferredDelete(
-      async () => {
-        bulkOps.delete(op);
-        if (!active) return;
-        let failed: unknown;
-        // All at once: only requests started before unload are sent.
-        const results = await Promise.allSettled(
-          ids.map((id) =>
-            request(`/api/files/${encodeURIComponent(id)}`, {
-              method: 'DELETE',
-            }),
-          ),
-        );
-        results.forEach((result, i) => {
-          if (
-            result.status === 'rejected' &&
-            ![404, 410].includes((result.reason as { status?: number }).status!)
-          )
-            failed ??= result.reason;
-          else shelf.files = shelf.files.filter((f) => f.id !== ids[i]);
-        });
-        if (failed) throw failed;
-      },
-      {
-        onTick: (seconds) => {
-          for (const id of ids) {
-            const state = morph.get(id);
-            if (state) state.left = seconds;
-            if (state && seconds <= 0 && state.state === 'deleted') {
-              state.state = 'deleting';
-              renderInbox();
-            }
-            const c = Array.from(
-              root.querySelectorAll<HTMLElement>('[data-clock]'),
-            ).find((el) => el.dataset.clock === id);
-            if (c) c.textContent = `${seconds}s`;
-          }
-        },
-        onUndo: restore,
-        onCommit: () => {
-          restore();
-          if (active) void auto.now();
-        },
-        onError: (error) => {
-          restore();
-          if (active) {
-            toast((error as Error).message);
-            void auto.now();
-          }
-        },
-      },
-    );
-    pending.add(op);
-    if (!bulk)
-      for (const id of ids)
-        morph.set(id, { state: 'deleted', left: GRACE_SECONDS, op });
-    for (const id of ids) sel.ids.delete(id);
-    renderInbox();
-    renderSelection();
+    for (const id of batch.ids) sel.ids.delete(id);
+    renderRows();
     if (!bulk) return;
-    bulkOps.set(op, ids);
-    toast(`${ids.length} ${ids.length === 1 ? 'copy' : 'copies'} deleted`, {
+    const n = batch.ids.length;
+    toast(`${n} ${n === 1 ? 'copy' : 'copies'} deleted`, {
       action: 'Undo',
-      onAction: op.undo,
+      onAction: () => {
+        if (batch.undo()) renderRows();
+      },
       ms: GRACE_SECONDS * 1000,
       clockFrom: GRACE_SECONDS,
     });
   }
-  const gestures = rowGestures(
-    $('#groups'),
-    sel,
-    selectable,
-    (id) => morph.has(id),
-    (id) => deleteFiles([id]),
-    renderInbox,
-    events.signal,
-  );
+  const gestures = rowGestures({
+    groups: $('#groups'),
+    selection: sel,
+    order: selectable,
+    engaged: (id) => !!deletes.get(id),
+    remove: (id) => deleteFiles([id]),
+    render: renderInbox,
+    signal: events.signal,
+  });
   cleanups.push(gestures.destroy);
   // Whatever changed the selection (a drag replaying its starting state, too), a row being deleted never stays in it.
   listen(sel, 'change', () => {
@@ -706,18 +645,18 @@ export async function createDashboard(
     }
     e.preventDefault();
     if (b.hasAttribute('data-del')) {
-      morph.set(id, { state: 'confirm' });
+      deletes.confirm(id);
       renderInbox();
       focusKey(`k-${id}`);
     } else if (b.hasAttribute('data-cancel')) {
-      morph.delete(id);
+      deletes.cancel(id);
       renderInbox();
       focusKey(`x-${id}`);
     } else if (b.hasAttribute('data-confirm')) {
       deleteFiles([id]);
       focusKey(`u-${id}`);
     } else {
-      morph.get(id)?.op?.undo();
+      if (deletes.undo(id)) renderRows();
       focusKey(`x-${id}`);
     }
   });
@@ -1579,8 +1518,7 @@ export async function createDashboard(
         closeSheet();
         closeSignout();
         sel.clear();
-        for (const [id, m] of morph)
-          if (m.state === 'confirm') morph.delete(id);
+        deletes.cancel();
       }
       if (app.dataset.tab === 'text')
         texts.search($<HTMLInputElement>('#search').value);
