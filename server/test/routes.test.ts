@@ -83,6 +83,16 @@ test('every route names its access, and only sign-in, the CLI package and pairin
         'POST /api/agent/pairings/poll anonymous',
       ],
     );
+    // Only the Google sign-in navigations may come from another site.
+    assert.deepEqual(
+      calls(f)
+        .filter((call) => call.route?.crossSite)
+        .map(show),
+      [
+        'GET /auth/login public cross-site',
+        'GET /auth/callback public cross-site',
+      ],
+    );
   } finally {
     await f.close();
   }
