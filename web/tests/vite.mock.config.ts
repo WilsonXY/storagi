@@ -5,6 +5,7 @@ import { fileURLToPath } from 'node:url';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import {
   SCOPES,
+  type AgentListing,
   type ConnectedAgent,
   type ShelfFile,
 } from '../../server/src/contract';
@@ -177,7 +178,7 @@ async function handle(
         ),
     });
   if (path === '/api/agents' && method === 'GET')
-    return send(response, 200, { agents });
+    return send(response, 200, { agents } satisfies AgentListing);
   const agentMatch = path.match(/^\/api\/agents\/([^/]+)$/);
   if (agentMatch && method === 'DELETE') {
     const before = agents.length;

@@ -2,7 +2,11 @@ import { esc } from './ui';
 import { rowGestures } from './gestures';
 import { deleteQueue, GRACE_SECONDS } from './deferred-delete';
 import type { Request } from './request';
-import { TEXT_LIMIT as LIMIT, type TextItem } from '../../server/src/contract';
+import {
+  TEXT_LIMIT as LIMIT,
+  type TextItem,
+  type TextListing,
+} from '../../server/src/contract';
 export function linkFor(text: string): string | null {
   const value = text.trim();
   if (/[\s\u0000-\u001f\u007f]/.test(value)) return null;
@@ -176,7 +180,7 @@ export function createTextShelf(
       const result =
         response.status === 304
           ? null
-          : ((await response.json()) as { texts: TextItem[] });
+          : ((await response.json()) as TextListing);
       if (!alive || revision !== startedRevision) return;
       if (refreshError) error();
       if (result) {
