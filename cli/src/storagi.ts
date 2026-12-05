@@ -23,6 +23,40 @@ import { pipeline } from 'node:stream/promises';
 import { parseArgs } from 'node:util';
 import { Upload } from 'tus-js-client';
 
+// The shelf's answers. The CLI is packed on its own, so these copy the server's
+// server/src/contract.ts; test/contract.typecheck.ts fails the typecheck if they drift.
+export type ShelfFile = {
+  id: string;
+  name: string;
+  size: number;
+  uploadedAt: string;
+  expiresAt: string;
+  source: string | null;
+};
+export type TextItem = {
+  id: string;
+  text: string;
+  createdAt: string;
+  expiresAt: string;
+  source: string | null;
+};
+export type PairingStart = {
+  userCode: string;
+  token: string;
+  expiresAt: string;
+  interval: number;
+};
+export type PairedAgent = {
+  id: string;
+  name: string;
+  scopes: string[];
+  expiresAt: string;
+};
+export type PairingApproved = { agent: PairedAgent };
+export type TextListing = { texts: TextItem[] };
+// The part of GET /api/files the CLI reads.
+export type FileListing = { files: ShelfFile[] };
+
 const HELP = `Usage: storagi <command> [options]
 
 Commands:
@@ -204,12 +238,7 @@ async function login(values: { url?: string; name?: string }, asJSON: boolean) {
       ...json(undefined, { name }),
       ok: [201],
     })
-  ).json()) as {
-    userCode: string;
-    token: string;
-    expiresAt: string;
-    interval: number;
-  };
+  ).json()) as PairingStart;
   say(
     `Open ${url} → Settings → Agents → Connect an agent, and enter ${started.userCode}\n` +
       `The code expires at ${new Date(started.expiresAt).toLocaleTimeString()}. Waiting for approval…`,
@@ -237,9 +266,7 @@ async function login(values: { url?: string; name?: string }, asJSON: boolean) {
     if (response.status === 404) break;
     if (response.status !== 200)
       await failed(response.status, () => response.json());
-    const { agent } = (await response.json()) as {
-      agent: { id: string; name: string; scopes: string[]; expiresAt: string };
-    };
+    const { agent } = (await response.json()) as PairingApproved;
     // A fresh private file renamed over the config: the token never sits in a looser file,
     // an interrupted write cannot truncate the config, and a symlink there is replaced, not followed.
     const file = configPath(),
@@ -520,16 +547,7 @@ async function main(argv: string[]) {
         await call(url + '/api/files' + query, {
           token,
         })
-      ).json()) as {
-        files: {
-          id: string;
-          name: string;
-          size: number;
-          uploadedAt: string;
-          expiresAt: string;
-          source: string | null;
-        }[];
-      };
+      ).json()) as FileListing;
       if (asJSON) return void out(JSON.stringify({ files }));
       for (const f of files)
         out(
@@ -552,7 +570,7 @@ async function main(argv: string[]) {
           ...json(token, { text }),
           ok: [201],
         })
-      ).json()) as { id: string };
+      ).json()) as TextItem;
       if (asJSON) out(JSON.stringify(item));
       else out(item.id);
       return;
@@ -565,15 +583,7 @@ async function main(argv: string[]) {
         await call(url + '/api/texts', {
           token,
         })
-      ).json()) as {
-        texts: {
-          id: string;
-          text: string;
-          createdAt: string;
-          expiresAt: string;
-          source: string | null;
-        }[];
-      };
+      ).json()) as TextListing;
       if (asJSON) return void out(JSON.stringify({ texts }));
       for (const t of texts)
         out(
