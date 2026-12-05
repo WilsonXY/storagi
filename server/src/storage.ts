@@ -5,6 +5,13 @@ import path from 'node:path';
 export const DAY = 86400000;
 export const RETENTION_DAYS = [1, 7, 14, 30, 60, 90];
 export const TEXT_LIMIT = 64 * 1024;
+// The expiry rule for every Item, file or text, complete or partial: its deadline is the first moment it is gone.
+export function expired(expiresAt: number, now: number): boolean {
+  return expiresAt <= now;
+}
+// The rule's SQL twin, each `?` bound to now.
+const expiredSQL = (deadline = 'expiresAt') => `${deadline}<=?`,
+  LIVE = 'expiresAt>?';
 export type TextRow = {
   id: string;
   text: string;
@@ -74,22 +81,24 @@ export class Storage {
         )
       )
         this.db.exec(`ALTER TABLE ${table} ADD COLUMN source TEXT`);
-    this.pruneTexts();
+  }
+  expired(row: { expiresAt: number }): boolean {
+    return expired(row.expiresAt, this.now());
   }
   pruneTexts(): void {
-    this.db.prepare('DELETE FROM texts WHERE expiresAt<=?').run(this.now());
+    this.db.prepare(`DELETE FROM texts WHERE ${expiredSQL()}`).run(this.now());
   }
   texts(): TextRow[] {
     return this.db
       .prepare(
-        'SELECT * FROM texts WHERE expiresAt>? ORDER BY createdAt DESC,rowid DESC',
+        `SELECT * FROM texts WHERE ${LIVE} ORDER BY createdAt DESC,rowid DESC`,
       )
       .all(this.now()) as TextRow[];
   }
   textsEtag(): string {
     const rows = this.db
       .prepare(
-        'SELECT id,expiresAt FROM texts WHERE expiresAt>? ORDER BY createdAt DESC,rowid DESC',
+        `SELECT id,expiresAt FROM texts WHERE ${LIVE} ORDER BY createdAt DESC,rowid DESC`,
       )
       .all(this.now()) as { id: string; expiresAt: number }[];
     // Bodies are immutable; saved retention can also change live deadlines.
@@ -100,7 +109,7 @@ export class Storage {
   textCount(): number {
     return (
       this.db
-        .prepare('SELECT COUNT(*) count FROM texts WHERE expiresAt>?')
+        .prepare(`SELECT COUNT(*) count FROM texts WHERE ${LIVE}`)
         .get(this.now()) as { count: number }
     ).count;
   }
@@ -144,7 +153,7 @@ export class Storage {
     const row = this.db.prepare('SELECT * FROM texts WHERE id=?').get(id) as
       TextRow | undefined;
     if (!row) throw new HttpError(404, 'Text was removed or expired');
-    if (row.expiresAt <= this.now()) throw new HttpError(410, 'Text expired');
+    if (this.expired(row)) throw new HttpError(410, 'Text expired');
     this.db.prepare('DELETE FROM texts WHERE id=?').run(id);
   }
   pin(id: string): () => void {
@@ -260,8 +269,8 @@ export class Storage {
         const { deleteCount } = this.db
           .prepare(
             `SELECT
-              (SELECT COUNT(*) FROM files WHERE uploadedAt IS NOT NULL AND expiresAt>? AND uploadedAt+?<=?) +
-              (SELECT COUNT(*) FROM texts WHERE expiresAt>? AND createdAt+?<=?) deleteCount`,
+              (SELECT COUNT(*) FROM files WHERE uploadedAt IS NOT NULL AND ${LIVE} AND ${expiredSQL('uploadedAt+?')}) +
+              (SELECT COUNT(*) FROM texts WHERE ${LIVE} AND ${expiredSQL('createdAt+?')}) deleteCount`,
           )
           .get(now, duration, now, now, duration, now) as {
           deleteCount: number;
@@ -269,11 +278,11 @@ export class Storage {
         if (deleteCount > confirmDeletes) return { deleteCount };
         this.db
           .prepare(
-            'UPDATE files SET expiresAt=uploadedAt+? WHERE uploadedAt IS NOT NULL AND expiresAt>?',
+            `UPDATE files SET expiresAt=uploadedAt+? WHERE uploadedAt IS NOT NULL AND ${LIVE}`,
           )
           .run(duration, now);
         this.db
-          .prepare('UPDATE texts SET expiresAt=createdAt+? WHERE expiresAt>?')
+          .prepare(`UPDATE texts SET expiresAt=createdAt+? WHERE ${LIVE}`)
           .run(duration, now);
         this.db
           .prepare("UPDATE settings SET value=? WHERE name='retentionDays'")

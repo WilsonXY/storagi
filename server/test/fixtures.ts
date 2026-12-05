@@ -4,13 +4,14 @@ import { tmpdir } from 'node:os';
 import assert from 'node:assert/strict';
 import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { once } from 'node:events';
-import { createApp } from '../src/app.js';
+import { createApp, type AppOptions } from '../src/app.js';
 import { identity } from './helpers.js';
 import type { Config } from '../src/config.js';
 // `release` writes files into the release root first, e.g. BUILD_MANIFEST or cli/storagi.tgz.
 export async function fixture(
   budgetBytes = 100,
   release: Record<string, string | Buffer> = {},
+  options: AppOptions = {},
 ) {
   const dir = await mkdtemp(path.join(tmpdir(), 'app-'));
   for (const [name, body] of Object.entries(release)) {
@@ -41,6 +42,7 @@ export async function fixture(
     freeBytes: () => 1e9,
     webDir: dir + '/no-web',
     releaseDir: dir + '/release',
+    ...options,
   });
   let base = '';
   async function listen() {
@@ -110,6 +112,7 @@ export async function fixture(
         freeBytes: () => 1e9,
         webDir: dir + '/no-web',
         releaseDir: dir + '/release',
+        ...options,
       });
       await listen();
     },
