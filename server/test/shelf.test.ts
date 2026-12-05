@@ -27,8 +27,9 @@ async function shelf(t: TestContext) {
     () => 1e9,
   );
   const transfers = new Transfers(storage);
+  const locks = new FileLocks();
   let prunes = 0;
-  const lifecycle = shelfLifecycle(storage, transfers, new FileLocks(), () => {
+  const lifecycle = shelfLifecycle(storage, transfers, locks, () => {
     prunes++;
   });
   t.after(async () => {
@@ -39,11 +40,19 @@ async function shelf(t: TestContext) {
     transfers.create(
       new Upload({ id, size, offset: 0, metadata: { filename: id } }),
     );
+  // A completed upload of `size` bytes.
+  const done = async (id: string, size: number) => {
+    await create(id, size);
+    await writeFile(path.join(storage.filesDir, id), 'x'.repeat(size));
+    storage.complete(id);
+  };
   return {
     clock,
     storage,
     lifecycle,
+    locks,
     create,
+    done,
     prunes: () => prunes,
   };
 }
@@ -51,10 +60,11 @@ async function shelf(t: TestContext) {
 test('cleanup removes each kind of item at its deadline and not a millisecond before', async (t) => {
   assert.equal(expired(1000, 999), false);
   assert.equal(expired(1000, 1000), true);
-  const { clock, storage, lifecycle, create, prunes } = await shelf(t);
+  const { clock, storage, lifecycle, create, done, prunes } = await shelf(t);
   const start = clock.now;
   await create('partial', 5);
   await create('empty', 0);
+  await done('done', 3);
   storage.addText('text');
   for (const [at, partial, completed] of [
     [start + DAY - 1, true, true],
@@ -66,12 +76,16 @@ test('cleanup removes each kind of item at its deadline and not a millisecond be
     await lifecycle.cleanup();
     assert.equal(!!storage.get('partial'), partial, `partial at ${at}`);
     assert.equal(!!storage.get('empty'), completed, `file at ${at}`);
+    assert.equal(!!storage.get('done'), completed, `file at ${at}`);
     assert.equal(storedTexts(storage), completed ? 1 : 0, `text at ${at}`);
     assert.deepEqual(
       (await readdir(storage.filesDir)).sort(),
-      [completed && 'empty', partial && 'partial'].filter(Boolean),
+      [completed && 'done', completed && 'empty', partial && 'partial'].filter(
+        Boolean,
+      ),
     );
     assert.equal(storage.usage().reservedBytes, partial ? 5 : 0);
+    assert.equal(storage.usage().usedBytes, completed ? 3 : 0);
   }
   assert.equal(prunes(), 4, 'every pass prunes the other expired records');
 });
@@ -150,4 +164,23 @@ test('createApp runs Cleanup every minute on the schedule it is given, and close
     await f.close();
   }
   assert.equal(stops, 1);
+});
+
+test('a file whose deadline moved while Cleanup waited for its lock survives', async (t) => {
+  const { clock, storage, lifecycle, locks, done } = await shelf(t);
+  await done('kept', 3);
+  await done('gone', 2);
+  clock.now += 30 * DAY;
+  let pass: Promise<void> | undefined;
+  await locks.with('kept', async () => {
+    pass = lifecycle.cleanup();
+    // A write under the lock refreshes the deadline before Cleanup can look again.
+    storage.db
+      .prepare('UPDATE files SET expiresAt=? WHERE id=?')
+      .run(clock.now + DAY, 'kept');
+  });
+  await pass;
+  assert.ok(storage.get('kept'));
+  assert.equal(storage.get('gone'), undefined);
+  assert.deepEqual(await readdir(storage.filesDir), ['kept']);
 });

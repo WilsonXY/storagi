@@ -9,7 +9,7 @@ export const TEXT_LIMIT = 64 * 1024;
 export function expired(expiresAt: number, now: number): boolean {
   return expiresAt <= now;
 }
-// The rule's SQL twin, each `?` bound to now.
+// The rule's SQL twin: `expiredSQL(deadline)` holds once the deadline has passed and `LIVE` until then. Each one's last `?` is bound to now.
 const expiredSQL = (deadline = 'expiresAt') => `${deadline}<=?`,
   LIVE = 'expiresAt>?';
 export type TextRow = {
