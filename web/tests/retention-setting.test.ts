@@ -2,6 +2,7 @@ import { afterEach, expect, test, vi } from 'vitest';
 import shelfHTML from '../src/shelf.html?raw';
 import { createRetentionSetting } from '../src/retention-setting';
 import { createRequest } from '../src/request';
+import { RETENTION_DAYS } from '../../server/src/contract';
 
 // Only the Settings markup and the request module: no dashboard, listing or refresh.
 let dispose = () => {};
@@ -224,4 +225,15 @@ test('after destroy the picker no longer answers clicks or keys', () => {
   expect(
     document.querySelector<HTMLElement>('#retention-options')!.hidden,
   ).toBe(true);
+});
+
+test('the picker offers exactly the shared retention choices', () => {
+  document.body.innerHTML = shelfHTML;
+  expect(
+    [
+      ...document.querySelectorAll<HTMLButtonElement>(
+        '#retention-options [role="option"]',
+      ),
+    ].map((option) => Number(option.value)),
+  ).toEqual(RETENTION_DAYS);
 });

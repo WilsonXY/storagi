@@ -2,13 +2,7 @@ import { esc } from './ui';
 import { rowGestures } from './gestures';
 import { deleteQueue, GRACE_SECONDS } from './deferred-delete';
 import type { Request } from './request';
-type TextItem = {
-  id: string;
-  text: string;
-  createdAt: string;
-  expiresAt: string;
-};
-const LIMIT = 64 * 1024;
+import { TEXT_LIMIT as LIMIT, type TextItem } from '../../server/src/contract';
 export function linkFor(text: string): string | null {
   const value = text.trim();
   if (/[\s\u0000-\u001f\u007f]/.test(value)) return null;

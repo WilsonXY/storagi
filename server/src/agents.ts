@@ -1,9 +1,15 @@
 import { randomInt } from 'node:crypto';
 import { HttpError, DAY, type Storage } from './storage.js';
 import { hash, random } from './auth.js';
+import {
+  SCOPES,
+  type ConnectedAgent,
+  type PairedAgent,
+  type PairingRequest,
+  type PairingStart,
+} from './contract.js';
 
 // Agent access: the agent gets its `stgi_` token at once; the owner's approval in Settings turns the pairing into a live agent.
-export const SCOPES = ['files:read', 'files:write', 'text:read', 'text:write'];
 export type Agent = { id: string; name: string; scopes: string[] };
 const LETTERS = 'BCDFGHJKLMNPQRSTVWXZ',
   PAIRING_LIFETIME = 10 * 60000,
@@ -33,7 +39,7 @@ export class Agents {
     this.db.prepare('DELETE FROM agent_pairings WHERE expiresAt<=?').run(now);
     this.db.prepare('DELETE FROM agent_tokens WHERE expiresAt<=?').run(now);
   }
-  start(body: unknown) {
+  start(body: unknown): PairingStart {
     const raw = field(body, 'name'),
       name = typeof raw === 'string' ? raw.trim() : '';
     // Cf/Zl/Zp cover bidi overrides and line separators, which could disguise the name in the confirm box.
@@ -99,7 +105,7 @@ export class Agents {
       .immediate();
   }
   // The agent once approved (for one pairing lifetime), undefined while pending; 404 otherwise.
-  poll(body: unknown) {
+  poll(body: unknown): PairedAgent | undefined {
     const token = field(body, 'token');
     if (typeof token !== 'string') throw new HttpError(400, 'token required');
     const digest = hash(token),
@@ -140,7 +146,7 @@ export class Agents {
     if (!row) throw new HttpError(404, 'No agent is waiting with that code');
     return row;
   }
-  lookup(body: unknown) {
+  lookup(body: unknown): PairingRequest {
     const row = this.pending(body);
     return {
       name: row.name,
@@ -181,7 +187,7 @@ export class Agents {
       })
       .immediate();
   }
-  list() {
+  list(): ConnectedAgent[] {
     const rows = this.db
       .prepare(
         'SELECT id,name,scopes,createdAt,expiresAt,lastUsedAt FROM agent_tokens WHERE expiresAt>? ORDER BY createdAt DESC,rowid DESC',

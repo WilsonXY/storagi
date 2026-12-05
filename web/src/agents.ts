@@ -1,13 +1,17 @@
 import { ago } from './formatting';
 import type { Request } from './request';
+import type {
+  ConnectedAgent as Agent,
+  PairingRequest,
+  Scope,
+} from '../../server/src/contract';
 // Settings › Agents: pair a CLI by its short code, list and disconnect agents.
-type Agent = { id: string; name: string; lastUsedAt: string | null };
 const CODE = /[^BCDFGHJKLMNPQRSTVWXZ]/g;
 export const normalizeCode = (value: string) =>
   value.toUpperCase().replace(CODE, '');
 // Plain words for the scopes an agent asks for.
 export function access(scopes: string[]) {
-  const pick = (...pairs: [string, string][]) =>
+  const pick = (...pairs: [Scope, string][]) =>
     pairs
       .filter(([scope]) => scopes.includes(scope))
       .map(([, word]) => word)
@@ -133,7 +137,7 @@ export function createAgents(root: HTMLElement, request: Request) {
     render();
     say();
     try {
-      const found = await (
+      const found: PairingRequest = await (
         await request('/api/agent/pairings/lookup', {
           method: 'POST',
           body: { userCode },
@@ -226,7 +230,9 @@ export function createAgents(root: HTMLElement, request: Request) {
     card.classList.toggle('has-panel', open);
     if (!open) return;
     try {
-      const { agents } = await (await request('/api/agents')).json();
+      const { agents }: { agents: Agent[] } = await (
+        await request('/api/agents')
+      ).json();
       if (alive) draw(agents);
     } catch (error) {
       say(message(error));

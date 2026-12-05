@@ -2,9 +2,8 @@ import Database from 'better-sqlite3';
 import { createHash } from 'node:crypto';
 import { mkdirSync, statfsSync, statSync } from 'node:fs';
 import path from 'node:path';
+import { RETENTION_DAYS, TEXT_LIMIT } from './contract.js';
 export const DAY = 86400000;
-export const RETENTION_DAYS = [1, 7, 14, 30, 60, 90];
-export const TEXT_LIMIT = 64 * 1024;
 // The expiry rule for every Item, file or text, complete or partial: its deadline is the first moment it is gone.
 export function expired(expiresAt: number, now: number): boolean {
   return expiresAt <= now;

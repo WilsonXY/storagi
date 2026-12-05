@@ -12,7 +12,14 @@ import type * as oidc from 'openid-client';
 import type { Config } from './config.js';
 import { Storage, HttpError, type TextRow } from './storage.js';
 import { Auth, googleConfig, type Session } from './auth.js';
-import { Agents, SCOPES, type Agent } from './agents.js';
+import { Agents, type Agent } from './agents.js';
+import {
+  SCOPES,
+  previewKind,
+  type FileListing,
+  type Scope,
+  type TextItem,
+} from './contract.js';
 import { shelfLifecycle } from './shelf.js';
 export type AppOptions = {
   oidc?: oidc.Configuration;
@@ -45,7 +52,7 @@ function json(res: http.ServerResponse, status: number, value: unknown) {
   res.writeHead(status, { 'Content-Type': 'application/json; charset=utf-8' });
   res.end(JSON.stringify(value));
 }
-function textJSON(row: TextRow) {
+function textJSON(row: TextRow): TextItem {
   return {
     ...row,
     createdAt: new Date(row.createdAt).toISOString(),
@@ -188,7 +195,6 @@ function preview(
     });
   });
 }
-type Scope = 'files:read' | 'files:write' | 'text:read' | 'text:write';
 // Who may call a route: anyone ('public', credentials ignored), anyone sending no credentials
 // ('anonymous': agent pairing), the owner, or a scope (the owner, or an agent token holding it).
 type Access = 'public' | 'anonymous' | 'owner' | Scope;
@@ -448,12 +454,9 @@ export async function createApp(config: Config, options: AppOptions = {}) {
       }
       if (method === 'GET' && suffix === '/preview') {
         const row = storage.get(id)!,
-          kind = /\.(png|jpe?g|gif|webp|avif|bmp|ico)$/i.test(row.name)
-            ? 'image'
-            : /\.(mp4|m4v|webm|mov)$/i.test(row.name)
-              ? 'video'
-              : undefined;
-        if (row.uploadedAt === null || !kind)
+          kind = previewKind(row.name);
+        // Text files preview from the download; only images and videos are re-encoded here.
+        if (row.uploadedAt === null || (kind !== 'image' && kind !== 'video'))
           throw new HttpError(404, 'Not found');
         const file = await open(path.join(storage.filesDir, id), 'r'),
           release = storage.pin(id);
@@ -738,7 +741,7 @@ export async function createApp(config: Config, options: AppOptions = {}) {
           textCount: storage.textCount(),
           retentionDays: storage.retentionDays(),
           ...storage.usage(),
-        });
+        } satisfies FileListing);
       },
     },
     {

@@ -3,17 +3,11 @@ import { defineConfig, type Plugin } from 'vite';
 import { randomUUID } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import type { IncomingMessage, ServerResponse } from 'node:http';
+import type { ShelfFile } from '../../server/src/contract';
 
 const GiB = 1024 ** 3;
 const csrf = 'synthetic-preview-csrf';
-type Copy = {
-  id: string;
-  name: string;
-  size: number;
-  uploadedAt: string;
-  expiresAt: string;
-  data?: Buffer;
-};
+type Copy = ShelfFile & { data?: Buffer };
 type Partial = { name: string; size: number; offset: number; chunks: Buffer[] };
 let authenticated = true;
 let offline = false;
@@ -55,6 +49,7 @@ function reset() {
     size: Math.round(Number(size)),
     uploadedAt: new Date(Date.now() - i * 86400000).toISOString(),
     expiresAt: new Date(Date.now() + (30 - i) * 86400000).toISOString(),
+    source: null,
   }));
 }
 reset();
@@ -250,6 +245,7 @@ async function handle(
           data: Buffer.alloc(0),
           uploadedAt: new Date(now).toISOString(),
           expiresAt: new Date(now + 30 * 86400000).toISOString(),
+          source: null,
         });
         partials.delete(id);
       }
@@ -284,6 +280,7 @@ async function handle(
           data: Buffer.concat(partial.chunks),
           uploadedAt: new Date(now).toISOString(),
           expiresAt: new Date(now + 30 * 86400000).toISOString(),
+          source: null,
         });
         partials.delete(id);
       }
@@ -313,7 +310,12 @@ const mockService: Plugin = {
 export default defineConfig({
   server: {
     host: '127.0.0.1',
-    fs: { allow: [fileURLToPath(new URL('..', import.meta.url))] },
+    fs: {
+      allow: [
+        fileURLToPath(new URL('..', import.meta.url)),
+        fileURLToPath(new URL('../../server/src/contract.ts', import.meta.url)),
+      ],
+    },
   },
   plugins: [mockService],
 });
