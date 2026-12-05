@@ -119,7 +119,7 @@ export class Storage {
     if (/[\uD800-\uDFFF]/u.test(text))
       throw new HttpError(400, 'Text must contain valid Unicode');
     if (Buffer.byteLength(text, 'utf8') > TEXT_LIMIT)
-      throw new HttpError(413, 'Text must be 64 KiB or less');
+      throw new HttpError(413, `Text must be ${TEXT_LIMIT / 1024} KiB or less`);
     return this.db
       .transaction(() => {
         this.pruneTexts();

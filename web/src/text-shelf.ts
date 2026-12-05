@@ -58,7 +58,7 @@ export function createTextShelf(
     draft.style.height = `${Math.min(draft.scrollHeight + draft.offsetHeight - draft.clientHeight, 240)}px`;
     const size = new TextEncoder().encode(draft.value).length;
     $('#text-count').textContent =
-      `${(size / 1024).toLocaleString(undefined, { maximumFractionDigits: 1 })} / 64 KiB`;
+      `${(size / 1024).toLocaleString(undefined, { maximumFractionDigits: 1 })} / ${LIMIT / 1024} KiB`;
     send.disabled = sending || !draft.value.trim() || size > LIMIT;
     draft.setAttribute('aria-invalid', String(size > LIMIT));
     $('#text-count').classList.toggle('text-over-limit', size > LIMIT);
