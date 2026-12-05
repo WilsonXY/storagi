@@ -7,7 +7,15 @@ import { SCOPES } from '../src/agents.js';
 type F = Awaited<ReturnType<typeof fixture>>;
 const ID = '00000000-0000-4000-8000-000000000000';
 const METHODS = ['GET', 'HEAD', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'];
-// A path for every route in the table, plus one that matches none.
+// Paths that look like a route but must match none.
+const NEAR_MISSES = [
+  '/api/unknown',
+  `/api/files/${ID}/download/x`,
+  `/api/files/${ID.toUpperCase().replace('-4', '-A')}`,
+  '/apifoo',
+  '/auth/other',
+];
+// A path for every route in the table, plus the near misses.
 const PATHS = [
   '/auth/login',
   '/auth/callback',
@@ -29,7 +37,7 @@ const PATHS = [
   `/api/uploads/${ID}`,
   '/api/texts',
   `/api/texts/${ID}`,
-  '/api/unknown',
+  ...NEAR_MISSES,
 ];
 // Every method on every path, with the route it reaches (undefined: none).
 const calls = (f: F) =>
@@ -54,6 +62,9 @@ test('every route names its access, and only sign-in, the CLI package and pairin
       );
       assert.ok(reached.has(route), `no test path reaches ${route.path}`);
     }
+    for (const call of calls(f))
+      if (NEAR_MISSES.includes(call.path))
+        assert.equal(call.route, undefined, show(call));
     assert.deepEqual(
       calls(f)
         .filter((call) =>
@@ -158,6 +169,79 @@ test('every cookie request that is not GET, HEAD or OPTIONS needs the CSRF token
       (await f.request('/api/session', { headers: { cookie } })).status,
       200,
     );
+  } finally {
+    await f.close();
+  }
+});
+
+test('without credentials every route except sign-in, the CLI package and pairing answers 401', async () => {
+  const f = await fixture();
+  try {
+    let checked = 0;
+    for (const call of calls(f)) {
+      if (['public', 'anonymous'].includes(call.route?.access ?? '')) continue;
+      const response = await f.request(call.path, { method: call.method });
+      assert.equal(response.status, 401, show(call));
+      checked++;
+    }
+    assert.ok(checked > 100);
+  } finally {
+    await f.close();
+  }
+});
+
+test("an agent token missing a route's scope gets 403 there, even holding every other scope", async () => {
+  const f = await fixture();
+  try {
+    const pair = async (scopes: string[]) => {
+      const start = await f.request('/api/agent/pairings', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ name: 'Route table', scopes }),
+      });
+      const { userCode, token } = await start.json();
+      const approved = await f.request('/api/agent/pairings/approve', {
+        method: 'POST',
+        headers: { ...f.headers, 'content-type': 'application/json' },
+        body: JSON.stringify({ userCode }),
+      });
+      assert.equal(approved.status, 200);
+      return token as string;
+    };
+    for (const scope of SCOPES) {
+      const token = await pair(SCOPES.filter((other) => other !== scope));
+      const scoped = calls(f).filter((call) => call.route?.access === scope);
+      assert.ok(scoped.length > 0, scope);
+      for (const call of scoped) {
+        const response = await f.request(call.path, {
+          method: call.method,
+          headers: { authorization: 'Bearer ' + token },
+        });
+        assert.equal(response.status, 403, show(call));
+      }
+    }
+  } finally {
+    await f.close();
+  }
+});
+
+test('a cross-site request reaches only the Google sign-in routes', async () => {
+  const f = await fixture();
+  try {
+    for (const call of calls(f)) {
+      if (call.route?.crossSite) continue;
+      const response = await f.request(call.path, {
+        method: call.method,
+        headers: { ...f.headers, origin: 'https://elsewhere.example' },
+      });
+      assert.equal(response.status, 403, show(call));
+      if (call.method !== 'HEAD')
+        assert.equal(
+          (await response.json()).error,
+          'Same-origin requests required',
+          show(call),
+        );
+    }
   } finally {
     await f.close();
   }
