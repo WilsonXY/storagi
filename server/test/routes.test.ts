@@ -16,6 +16,8 @@ const NEAR_MISSES = [
   `/api/texts/${ID}/`,
   `/api/texts/${ID}/x`,
   `/api/uploads/${ID}/x`,
+  `/api/agents/${ID}/x`,
+  '/api/agent/pairings/lookup/x',
   '/apifoo',
   '/auth/other',
 ];
@@ -268,6 +270,41 @@ test('a cross-site request reaches only the Google sign-in routes', async () => 
             what,
           );
       }
+  } finally {
+    await f.close();
+  }
+});
+
+test('a matched path answers 405 only where the table says so; elsewhere a wrong method is 404', async () => {
+  const f = await fixture();
+  try {
+    const status = async (method: string, path: string) =>
+      (await f.request(path, { method, headers: f.headers })).status;
+    assert.equal(await status('POST', '/api/session'), 404);
+    assert.equal(await status('GET', `/api/agents/${ID}`), 404);
+    assert.equal(await status('DELETE', '/api/files'), 404);
+    assert.equal(await status('PUT', '/api/texts'), 405);
+    assert.equal(await status('PUT', `/api/texts/${ID}`), 405);
+    assert.equal(await status('POST', '/cli/storagi.tgz'), 405);
+  } finally {
+    await f.close();
+  }
+});
+
+test('a request sending both a session cookie and an agent token gets 400 on every route but sign-in and the CLI package', async () => {
+  const f = await fixture();
+  try {
+    let checked = 0;
+    for (const call of calls(f)) {
+      if (call.route?.access === 'public') continue;
+      const response = await f.request(call.path, {
+        method: call.method,
+        headers: { ...f.headers, authorization: 'Bearer not-a-token' },
+      });
+      assert.equal(response.status, 400, show(call));
+      checked++;
+    }
+    assert.ok(checked > 100);
   } finally {
     await f.close();
   }
