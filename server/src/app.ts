@@ -2,14 +2,7 @@ import http from 'node:http';
 import { Server as TusServer } from '@tus/server';
 import { NodeRequest } from 'srvx/node';
 import path from 'node:path';
-import {
-  readdir,
-  readFile,
-  stat,
-  open,
-  mkdir,
-  realpath,
-} from 'node:fs/promises';
+import { readFile, open, mkdir, realpath } from 'node:fs/promises';
 import { pipeline } from 'node:stream/promises';
 import { spawn } from 'node:child_process';
 import { Transfers, FileLocks } from './transfers.js';
@@ -20,13 +13,21 @@ import type { Config } from './config.js';
 import { Storage, HttpError, type TextRow } from './storage.js';
 import { Auth, googleConfig, type Session } from './auth.js';
 import { Agents, SCOPES, type Agent } from './agents.js';
+import { shelfLifecycle } from './shelf.js';
 export type AppOptions = {
   oidc?: oidc.Configuration;
   now?: () => number;
   freeBytes?: () => number;
   webDir?: string;
   releaseDir?: string;
+  // Runs `task` every `ms` until the returned stop is called; tests pass their own to drive Cleanup by hand.
+  schedule?: (task: () => void, ms: number) => () => void;
 };
+function every(task: () => void, ms: number) {
+  const timer = setInterval(task, ms);
+  timer.unref();
+  return () => clearInterval(timer);
+}
 const SESSION = '__Host-storagi-session',
   FLOW = '__Host-storagi-flow';
 function cookies(header: string | undefined) {
@@ -294,8 +295,7 @@ export async function createApp(config: Config, options: AppOptions = {}) {
   function checkFile(id: string) {
     const row = storage.get(id);
     if (!row) throw new HttpError(404, 'Not found');
-    if (row.expiresAt <= storage.now())
-      throw new HttpError(410, 'File expired');
+    if (storage.expired(row)) throw new HttpError(410, 'File expired');
   }
 
   const tus = new TusServer({
@@ -350,75 +350,22 @@ export async function createApp(config: Config, options: AppOptions = {}) {
       }),
     }),
   });
-  async function recover() {
-    for (const row of storage.rows()) {
-      if (!storage.db.prepare('SELECT 1 FROM tus WHERE id=?').get(row.id)) {
-        await transfers.remove(row.id);
-        continue;
-      }
-      let info;
-      try {
-        info = await stat(path.join(storage.filesDir, row.id));
-      } catch (error) {
-        if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
-        storage.forget(row.id);
-        continue;
-      }
-      if (row.expiresAt <= storage.now() || info.size > row.size) {
-        await transfers.remove(row.id);
-        continue;
-      }
-      if (row.uploadedAt === null && info.size === row.size) {
-        const file = await open(path.join(storage.filesDir, row.id), 'r');
-        try {
-          await file.sync();
-        } finally {
-          await file.close();
-        }
-        storage.complete(row.id, Math.min(info.mtimeMs, storage.now()));
-      }
-    }
-    for (const id of await readdir(storage.filesDir))
-      if (!storage.get(id)) await transfers.remove(id);
-  }
+  const shelf = shelfLifecycle(storage, transfers, locks, () => {
+    auth.prune();
+    agents.prune();
+  });
   try {
-    await recover();
+    await shelf.recover();
   } catch (error) {
     storage.close();
     throw error;
   }
-  let cleaning: Promise<void> | undefined;
-  function cleanup(): Promise<void> {
-    if (cleaning) return cleaning;
-    cleaning = (async () => {
-      auth.prune();
-      agents.prune();
-      storage.pruneTexts();
-      let failure: { error: unknown } | undefined;
-      for (const row of storage.rows())
-        if (row.expiresAt <= storage.now()) {
-          try {
-            await locks.with(row.id, async () => {
-              const current = storage.get(row.id);
-              if (current && current.expiresAt <= storage.now())
-                await transfers.remove(row.id);
-            });
-          } catch (error) {
-            failure ??= { error };
-          }
-        }
-      if (failure) throw failure.error;
-    })().finally(() => {
-      cleaning = undefined;
-    });
-    return cleaning;
-  }
-  const timer = setInterval(() => {
+  const cleanup = shelf.cleanup;
+  const stopCleanup = (options.schedule ?? every)(() => {
     void cleanup().catch(() => {
       console.error('Storage cleanup failed; reserved capacity retained');
     });
   }, 60000);
-  timer.unref();
   const notAllowed = () => {
     throw new HttpError(405, 'Method not allowed');
   };
@@ -772,7 +719,7 @@ export async function createApp(config: Config, options: AppOptions = {}) {
           .filter(
             (r) =>
               r.uploadedAt !== null &&
-              r.expiresAt > storage.now() &&
+              !storage.expired(r) &&
               r.name.toLocaleLowerCase().includes(q),
           )
           .sort(
@@ -960,13 +907,13 @@ export async function createApp(config: Config, options: AppOptions = {}) {
   });
   server.requestTimeout = 15 * 60000;
   async function close() {
-    clearInterval(timer);
+    stopCleanup();
     if (server.listening)
       await new Promise<void>((resolve, reject) =>
         server.close((error) => (error ? reject(error) : resolve())),
       );
     try {
-      await cleaning;
+      await shelf.running();
     } finally {
       storage.close();
     }
