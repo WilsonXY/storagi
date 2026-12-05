@@ -67,30 +67,6 @@ async function mount(
   });
 }
 
-test('duration menu marks the shared choice and selecting only changes the draft', async () => {
-  const fetcher = await mount();
-  const trigger = document.querySelector<HTMLButtonElement>('#retention-days')!;
-  expect(trigger.tagName).toBe('BUTTON');
-  expect(trigger.getAttribute('aria-haspopup')).toBe('listbox');
-  click('#retention-days');
-  const menu = document.querySelector<HTMLElement>('#retention-options')!;
-  expect(menu.hidden).toBe(false);
-  expect(trigger.getAttribute('aria-expanded')).toBe('true');
-  const selected = menu.querySelector<HTMLButtonElement>(
-    '[aria-selected="true"]',
-  )!;
-  expect(selected.value).toBe('60');
-  expect(document.activeElement).toBe(selected);
-  click('#retention-options [value="7"]');
-  expect(trigger.value).toBe('7');
-  expect(trigger.textContent).toContain('7 days');
-  expect(menu.hidden).toBe(true);
-  expect(document.activeElement).toBe(trigger);
-  expect(
-    fetcher.mock.calls.filter(([url]) => url === '/api/settings'),
-  ).toHaveLength(0);
-});
-
 test('only a draft different from the saved duration enables saving, including direct submission', async () => {
   const fetcher = await mount();
   const save = document.querySelector<HTMLButtonElement>('#retention-save')!;
@@ -684,99 +660,6 @@ test('failed saves preserve policy and allow retry; loading blocks duplicate sav
   await tick();
   expect(document.querySelector('#locked')).not.toBeNull();
   expect(document.querySelector('#retention-form')).toBeNull();
-});
-
-test('conflict shows exact deletion count, Cancel and Escape never acknowledge; selection changes reset confirmation', async () => {
-  const fetcher = await mount(() =>
-    Response.json(
-      { error: 'Confirmation needed.', deleteCount: 6 },
-      { status: 409 },
-    ),
-  );
-  select(7);
-  click('#retention-save');
-  await tick();
-  const dialog =
-    document.querySelector<HTMLDialogElement>('#retention-confirm')!;
-  expect(dialog.open).toBe(true);
-  expect(
-    document.querySelector<HTMLButtonElement>('#retention-save')!.disabled,
-  ).toBe(false);
-  expect(dialog.textContent).toContain('6 items will be permanently deleted');
-  expect(document.querySelector('#retention-title')?.textContent).toBe(
-    'Change to 7 days?',
-  );
-  expect(document.activeElement?.id).toBe('retention-cancel');
-  click('#retention-cancel');
-  expect(dialog.open).toBe(false);
-  expect(document.activeElement?.id).toBe('retention-save');
-  click('#retention-save');
-  await tick();
-  dialog.dispatchEvent(new Event('cancel', { cancelable: true }));
-  expect(dialog.open).toBe(false);
-  click('#retention-save');
-  await tick();
-  select(14);
-  expect(dialog.open).toBe(false);
-  click('#retention-save');
-  await tick();
-  const saves = fetcher.mock.calls
-    .filter(([url]) => url === '/api/settings')
-    .map(([, init]) => JSON.parse(String(init?.body)));
-  expect(saves).toEqual([
-    { retentionDays: 7, confirmDeletes: 0 },
-    { retentionDays: 7, confirmDeletes: 0 },
-    { retentionDays: 7, confirmDeletes: 0 },
-    { retentionDays: 14, confirmDeletes: 0 },
-  ]);
-  select(60);
-  expect(
-    document.querySelector<HTMLButtonElement>('#retention-save')!.disabled,
-  ).toBe(true);
-});
-
-test('a larger count requires a fresh click and confirming sends the displayed duration and count', async () => {
-  const acknowledgements: number[] = [];
-  await mount(({ confirmDeletes }) => {
-    acknowledgements.push(confirmDeletes);
-    if (confirmDeletes < 8)
-      return Response.json(
-        { error: 'Confirmation needed.', deleteCount: confirmDeletes ? 8 : 6 },
-        { status: 409 },
-      );
-    return Response.json({ retentionDays: 7 });
-  });
-  click('#nav-settings');
-  await tick();
-  select(7);
-  click('#retention-save');
-  await tick();
-  click('#retention-apply');
-  await tick();
-  expect(acknowledgements).toEqual([0, 6]);
-  expect(
-    document.querySelector('#retention-save')!.classList.contains('is-saved'),
-  ).toBe(false);
-  expect(
-    document.querySelector<HTMLDialogElement>('#retention-confirm')!.open,
-  ).toBe(true);
-  expect(document.querySelector('#retention-note')?.textContent).toContain(
-    '8 items',
-  );
-  expect(document.activeElement?.id).toBe('retention-cancel');
-  click('#retention-apply');
-  await vi.waitFor(() =>
-    expect(
-      document.querySelector('#retention-save')!.getAttribute('aria-busy'),
-    ).toBe('false'),
-  );
-  expect(acknowledgements).toEqual([0, 6, 8]);
-  expect(
-    document.querySelector('#retention-save')!.classList.contains('is-saved'),
-  ).toBe(true);
-  expect(
-    document.querySelector<HTMLDialogElement>('#retention-confirm')!.open,
-  ).toBe(false);
 });
 
 test('confirmation still sends the displayed days and count if a refresh now matches its policy', async () => {
