@@ -4,6 +4,8 @@ On 2026-10-19 the owner asked for every implementation stage done by a different
 
 The old `docs/implementation-log.md` (stage index and coordinator notes up to stage 159) was removed on 2026-11-04 because every concurrent branch conflicted on it. Read it with `git show 75c5811:docs/implementation-log.md`.
 
+Stage 281 (2026-12-05) removed `docs/pr-draft.md`, the draft body of the first PR, and `docs/api-agreement.md`, whose HTTP contract moved into [`server/README.md`](../../server/README.md). Older records still name them; read them with `git show 21cf8d9:docs/pr-draft.md` and `git show 21cf8d9:docs/api-agreement.md`.
+
 ## Rules
 
 - The coordinator plans the stages and assigns a distinct agent/task to each meaningful delegated stage, recording the plan in the first stage record of that piece of work. Keep stages bounded; don't split trivial work just to add agents.

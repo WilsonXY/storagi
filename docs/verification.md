@@ -1,10 +1,10 @@
-# Verification evidence and remaining acceptance
+# Verification
 
-The [stage records](stages/README.md) record ownership, failed attempts, findings and every handoff. Stages 04/05 retain the original baseline evidence; stages 08/09/11 record the review fixes and refreshed proof. Independent review round 2 passed (stage 10); its low cleanup-timeout finding was fixed with a focused regression in stage 12. Final fresh review 13 passed and confirmed the fix.
+What Storagi's checks cover, how to run them, and what they cannot show. Results of each run are in the [stage records](stages/README.md), not here, so this page does not go stale with test counts.
 
-## Repeat routine checks
+## Routine checks
 
-Use Node 22.22+ and npm. Set TMPDIR under home on this host, then run from the repository root:
+Use Node 22.22+ and npm. On this host keep `TMPDIR` under the home directory, then run from the repository root:
 
 ```sh
 mkdir -p "$HOME/.cache/storagi/tmp"
@@ -14,32 +14,63 @@ npm run format:check
 npm run check
 ```
 
-The check runs service/dashboard tests, independent HTTP acceptance and review regressions, deploy-script tests (stage50), both TypeScript checks and builds sequentially. No separate lint is configured. Current stage16 reports: server 31/31, web 19/19, independent API 6/6, independent review-fix HTTP 5/5; coordinator repeated the final combined command successfully (61 reported tests, exit 0); current log/commands are in stage16; stage04 preserves the earlier55-test evidence.
+`npm run check` runs, in order and stopping at the first failure:
 
-The [development workflow](../README.md#formatting-and-secret-checks) adds `npm run format:check`, a staged Gitleaks check (`npm run secrets:check`) and full-history scanning (`npm run secrets:history`). CI runs formatting and full-history scanning in addition to the correctness check. Use the documented pinned binary and keep any findings outside Git.
+1. **Package tests** (`npm test`): the `server`, `web` and `cli` test suites. The server's preview tests need `ffmpeg` with `libwebp` and `libx264`; without it they are skipped locally, while CI installs it and fails if it is missing.
+2. **Independent HTTP acceptance** (`npm run test:acceptance`): `scripts/acceptance-api.test.ts` and `scripts/acceptance-review-fixes.test.ts`, written apart from the server tests.
+3. **Deploy-script tests** (`npm run test:deploy`): `scripts/deploy.test.ts` and `scripts/autodeploy.test.ts`.
+4. **Type checks** (`npm run typecheck`) for `server`, `web` and `cli`.
+5. **Production builds** (`npm run build`) for `server`, `web` and `cli`.
 
-The independent HTTP suites use isolated storage and a signed synthetic OIDC provider with the actual verifier. They cover anonymous/forged endpoint sweeps, owner restriction, cryptographic/CSRF/Host/Origin boundaries, flooding/tampering/replay/expiry, quota, half-open takeover, restart integrity, ranges/validators, Unicode and deletion/expiry with open descriptors still counted in quota. They add no production authentication bypass.
+No separate lint is configured. The [development workflow](../README.md#formatting-and-secret-checks) adds `npm run format:check`, a staged Gitleaks check (`npm run secrets:check`) and full-history scanning (`npm run secrets:history`). Use the documented pinned binary and keep any findings outside Git.
 
-## Browser proof
+The HTTP acceptance suites use isolated storage and a signed synthetic OIDC provider with the real verifier. They cover anonymous and forged requests to every endpoint, owner restriction, CSRF/Host/Origin boundaries, flooding, tampering, replay and expiry, quota, half-open upload takeover, restart integrity, ranges and validators, Unicode names, and deletion or expiry while a download still holds the file. They add no production authentication bypass.
 
-T3 preview was attempted first and returned the explicit AppArmor sandbox unsupported error. No host security settings were changed. The fallback used the already installed Chrome 151.0.7922.34 through external Playwright. See scripts for executable/module overrides. All preview listeners were loopback-only and stopped afterwards.
+## CI
 
-Mocked proof: start `npm run test:preview --prefix web`, then `node scripts/acceptance-browser.mjs`. Production never imports this mock configuration. Stage11 result: **8/8 passed**, including 1440/728/390 layouts, search/duplicate names, download/delete confirmation,24 MiB upload/pause/resume/hash, cancellation/reselect, quota/errors/session lock, and HEAD 401/403 preserving the exact fingerprint/reservation and resuming the same 8 MiB offset without another POST after sign-in/reselect. Stop the mock service when finished.
+[`.github/workflows/check.yml`](../.github/workflows/check.yml) runs on pull requests, pushes to `main`, weekly and on demand. It runs `npm run setup`, `npm run format:check`, `npm run secrets:history`, installs `ffmpeg`, runs `npm run check`, then installs a pinned Playwright Chromium and runs two browser checks against the real built dashboard and service with synthetic identities:
 
-Actual-service proof: build first, then run `server/node_modules/.bin/tsx --test scripts/acceptance-service-browser.test.ts`. Stage11 and refreshed stage16 results: **1/1 passed** each against actual built dashboard/tus/SQLite/filesystem, using signed synthetic owner identity and test-context cookie injection from real Auth. It checked upload/download hashes, mobile deletion, real revoked-session 401, actual hostile-Origin 403 response relayed via Playwright, same upload ID/offset with no extra POST, and 404/410 creating fresh copies. The403 relay is explicitly a test boundary: Chromium did not preserve a direct Origin override; the script asserts the service's actual 403 before relaying it. No fabricated 403 or production bypass route. All test processes/temp stores were closed/removed.
+- `scripts/acceptance-text-browser.test.ts`: Text sent in one browser arrives in another.
+- `scripts/acceptance-retention-browser.test.ts`: the shared Inbox/Text retention setting, its confirmation and Cancel/Escape, and a second browser seeing the saved policy.
 
-Stage11 tested production JS `index-DzQRuOKC.js`, CSS `index-CJGitPfX.css`; stage 11's runtime-source.json records source/build hashes and verified agent model/effort metadata. Final ignored artifacts are under `artifacts/acceptance-stage11/{mock,actual-service}`. Stage05 originals remain preserved. Screenshots are local evidence, not uploaded GitHub attachments. Fixture names/sizes are synthetic and do not prove real-device or Google setup.
+Locally these two need the optional Playwright prerequisites described in `scripts/acceptance-browser.mjs` (or `PLAYWRIGHT_MODULE` and `CHROME_EXECUTABLE`), and a built dashboard (`npm run build --prefix web`). Run them with `server/node_modules/.bin/tsx --test <script>`.
 
-## Local multi-GB streaming proof
+## Optional manual checks
 
-Optional manual command: `server/node_modules/.bin/tsx --test scripts/acceptance-large-file.ts`. Keep TMPDIR under home; this uses roughly 2 GiB of isolated disk and is excluded from routine CI. Final stage 11 result: **1/1 passed**, 2,147,483,649 bytes uploaded and streamed back with matching SHA-256, close/recreate at exactly 1,073,741,824 bytes, then DELETE/zero usage and verified temporary-directory removal. It generated 8 MiB chunks with no source file or second download copy.
+These are not part of `npm run check` or CI. Each script's header gives its exact command and prerequisites.
 
-Final payload plus cleanup: 129.193 seconds; full TAP: 130.265 seconds. Peak combined service/client transfer process RSS: 227,856,384 bytes (217.3 MiB). Hash `bfae55ebd5bd69babf603f500511d356e9dc259f9a48e9ee5b2501723eba334e`. Exact logs/counts/hashes/source fingerprints/cleanup evidence are under `artifacts/acceptance-stage11/large-file/` and documented in stage 11. These are generated local bytes, not real ZIP/MP4/WAN/Android tests.
+| Script                                            | What it shows                                                                                                                                                                              |
+| ------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `scripts/acceptance-browser.mjs`                  | Mocked dashboard against `npm run test:preview --prefix web`: layouts at 1440/728/390 px, search, duplicates, upload pause/resume/hash, cancellation, quota and session-lock errors.       |
+| `scripts/acceptance-service-browser.test.ts`      | Real built dashboard, tus, SQLite and filesystem: upload/download hashes, mobile deletion, revoked-session 401, hostile-Origin 403, resume at the same offset, and 404/410 fresh copies.   |
+| `scripts/acceptance-transfer-panel.mjs`           | The Transfers panel and toolbar against the mocked preview.                                                                                                                                |
+| `scripts/acceptance-large-file.ts`                | A generated 2 GiB + 1 byte upload streamed back with a matching SHA-256, resuming after a service restart at 1 GiB, then deletion to zero usage. Writes to `"$HOME/.cache/storagi/tmp"` and needs about 3.1 GiB free there (payload, 1 GiB reserve and overhead). |
+| `scripts/acceptance-deployment.mjs` (`.test.mjs`) | Anonymous probes of a live private deployment, from the first rollout (stages 30–35); reads private local metadata and prints no hostnames.                                                |
 
-## Unverified real-world behavior
+The 403 in the real-service browser check is relayed by Playwright after the script asserts that the service itself returned it, because Chromium does not keep a direct `Origin` override. Screenshots and logs go to ignored `artifacts/` folders and are local evidence only.
 
-Later rollout evidence is separate from the synthetic checks above: the owner confirmed real Google owner login, Storagi rejection of another account and Inbox access with Tailscale disconnected on the browsing device ([stage31](stages/31-funnel-rollout.md)). The owner also confirmed Inbox/session continuity after the handoff ([stage42](stages/42-wan-transfer-acceptance.md)). The approved user service was active/enabled; graceful handoff and automatic crash recovery were verified ([stage41](stages/41-service-activation.md)). [Stage67](stages/67-system-account.md) replaces it with a sandboxed system service; its live checks are the owner-run migration steps in the [system-service guide](system-service.md). The owner reports the first live file exercise works. On2026-10-21 the owner accepted boot autostart as working based on the reviewed configuration and waived a physical reboot test, confirming power/lid behavior is already configured and working. No observed cold boot or agent power-setting test is claimed; neither is a pending acceptance blocker. Representative measured ZIP/MP4 WAN throughput, physical Windows/Fedora/Android interruption/background behavior and browser download recovery remain unmeasured. Synthetic identity and phone-sized desktop screenshots do not establish those remaining properties.
+## Evidence history
 
-Subsequent product changes: stage12 isolates cleanup-row failures; stage15 closes SQLite even when active cleanup rejects and keeps uploads usable after failed sign-out. Each has an observed RED→GREEN regression. Stage16 repeated the61-check combined run and actual-service/browser against current built JS index-CaM_JQ4K.js. Mock browser11/11 (10 scenarios+parent) includes failed500/network signout followed by upload/hash without reload and successful signout stopping active+queued work while preserving partials. Current artifacts are artifacts/acceptance-stage16/{mock,actual-service}; original stage11 proof remains preserved. Generated2GiB proof was not repeated for these small failure-path changes.
+- Stages [04](stages/04-integration.md) and [05](stages/05-acceptance.md) hold the first baseline; [08](stages/08-backend-review-fixes.md), [09](stages/09-session-resume-fix.md) and [11](stages/11-fix-acceptance.md) the first review fixes, browser proof and the 2 GiB run; [12](stages/12-cleanup-timeout-fix.md), [15](stages/15-failure-path-fixes.md) and [16](stages/16-final-fix-integration.md) the failure-path fixes. Review [06](stages/06-review-round-1.md) failed and led to the first review fixes (08, 09, 11); reviews [10](stages/10-review-round-2.md), [13](stages/13-review-round-3.md), [14](stages/14-review-round-3-fallback.md) and [17](stages/17-final-fix-review.md) passed.
+- Later features record their own checks and reviews in their stage records, for example adjustable retention ([172](stages/172-adjustable-expiry-implementation.md)), shared refresh ([256](stages/256-shared-refresh-verification.md)) and agent access ([275](stages/275-agent-access-reviews.md)).
 
-Review history: original Claude rounds06/10/13 and owner-requested Codex gpt-6-astra/high rerun14 have runtime proof and read-only invariance records. L2/L3 are now implemented and verified in15/16; fresh independent fallback review17 PASS accepts both and finds no blocking code/security defect. Actual gpt-6-astra/high confirmed from own session; invariance passed, worktree/branch removed. Low documentation status/reference correction applied. Those synthetic tests/reviews did not establish real Google/HTTPS/network/deployment behavior; later rollout evidence is recorded separately above.
+Synthetic tests and reviews do not establish real Google, HTTPS, network or deployment behaviour; that evidence is below.
+
+## Real-world behaviour
+
+Confirmed by the owner:
+
+- Real Google owner sign-in, rejection of a different Google account, and Inbox access from a browsing device with Tailscale disconnected ([stage 31](stages/31-funnel-rollout.md)).
+- Inbox and session continuity after the service handoff, and a first live file transfer between devices, reported as working without measurements ([stage 42](stages/42-wan-transfer-acceptance.md)).
+- Boot autostart, accepted on 2026-10-21 from the reviewed configuration; the owner waived a physical reboot test and reports that power and lid behaviour were already configured and working.
+
+Verified by agents: graceful handoff and automatic crash recovery under the earlier user service ([stage 41](stages/41-service-activation.md)). [Stage 67](stages/67-system-account.md) replaced it with a sandboxed system service with the same restart settings; its live checks are the owner-run migration steps in the [system-service guide](system-service.md).
+
+Not yet measured or observed:
+
+- Representative ZIP/MP4 WAN throughput. The owner has reported only average downloads of about 1.6–1.7 MB/s, before the move to Storagi's own node ([stage 101](stages/101-tunnel-investigation.md)).
+- Hashes and resume behaviour for large real files over the internet.
+- Interruptions and backgrounding on physical Windows, Fedora and Android devices, and browser download recovery.
+- An observed cold boot, or any agent test of power settings. Neither is a pending acceptance blocker.
+
+Synthetic identities and phone-sized desktop screenshots do not establish these.

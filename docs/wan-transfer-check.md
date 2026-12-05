@@ -1,5 +1,7 @@
 # First real-device transfer check
 
+> Completed: the owner carried out this one-off check in [stage 42](stages/42-wan-transfer-acceptance.md) and reported it working, without detailed measurements.
+
 Use the current Storagi URL on the Linux laptop/Zen and phone/Chrome. Keep originals. Test from the intended remote network with Tailscale disconnected on the browsing devices only; leave the Storagi host unchanged. Note Wi-Fi/mobile-data type and approximate elapsed times without sharing private network details. Use ordinary browser windows with site storage enabled, not private mode.
 
 1. On the laptop, upload a small HTML file and image. On the phone, sign in, find both and download them; confirm the image opens. An HTML download need not render inside Storagi. Upload a different small image from the phone and download/open it on the laptop to check both directions.
