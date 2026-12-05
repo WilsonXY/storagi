@@ -44,10 +44,11 @@ Commits: the `refactor(web)` commit and the `docs(stages)` commit on `t3/arch-3-
 - Full `npm run setup && npm run format:check && npm run check` on the remote box (it ran there, not the local fallback) on the tree committed as `418d461`: exit 0. Format check clean; server 75/75, web 19 files and 223/223 tests, cli 17/17, acceptance 11/11, deploy 154/154; the three type checks and three builds passed.
 - Not run: the CI browser checks (`scripts/acceptance-retention-browser.test.ts`, which drives the retention Settings in Chromium, and `scripts/acceptance-text-browser.test.ts`) need a pinned Playwright Chromium and ffmpeg the box does not have. CI runs them on the PR.
 
+- After review (coordinator, stage 288): the Retention setting now exposes `owns(target)` and `takesKey(e)` instead of its picker element and `menuOpen`/`closeMenu`; the Hover preview's `destroy()` also empties the box and its cache; the focused-option index is named `focused` and the dashboard's previous retention `previousDays`. Three tests were added: a key-handling test and a destroy test in `retention-setting.test.ts`, and a destroy test in `hover-preview.test.ts`. The full check passed on the fix commit (record 288).
+
 ## Findings and limitations
 
 - No behaviour change was found in the tests or in a line-by-line comparison of the moved code. Two orderings changed, neither visible: after a successful save the draft value is set before `shelf.retentionDays` (both synchronous, before the refresh starts), and the preview's and retention's listeners are removed in their `destroy()` during the cleanups rather than by the dashboard's `events.abort()` just before them.
-- Inside the retention picker's keydown handler a local `current` (the focused option's index) shadows the `current` option. It is moved code and correct; renaming it would have been a rewrite.
 - The jsdom "Not implemented: HTMLMediaElement.prototype.pause/load" noise in the dashboard tests is still from the Hover preview tearing down a video, as stages 283 and 285 noted; its stack now runs through `hover-preview.ts`.
 
 ## Handoff
