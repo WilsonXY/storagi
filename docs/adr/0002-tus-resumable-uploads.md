@@ -10,7 +10,7 @@ Multi-GB uploads must survive dropped connections and resume from where they sto
 ## Consequences
 
 - Every upload must declare its length up front; deferred lengths and concatenation are rejected so the whole size can be reserved atomically.
-- Resuming after a browser restart needs the same file chosen again; a **Partial upload** expires after 24 hours without a write.
+- Resuming after a browser restart needs the same file chosen again; a **Partial upload** expires after 24 hours without a write. That rule is Storagi's own, so the file store deliberately leaves out tus's `expiration` extension, which expires uploads by creation date (`server/src/transfers.ts`).
 
 ## Evidence
 
