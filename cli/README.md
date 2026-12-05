@@ -98,4 +98,4 @@ npm run typecheck --prefix cli
 
 The tests set `STORAGI_TEST_POLL_MS` to shorten the login poll interval. It is for tests only.
 
-The package is packed on its own, so `src/storagi.ts` keeps its own copies of the response shapes it reads from the server's `server/src/contract.ts`; `test/contract.typecheck.ts` makes `npm run typecheck` fail when the two drift (it is compiled, never run).
+The package is packed on its own, so `src/storagi.ts` keeps its own copies of the response shapes it reads from the server's `server/src/contract.ts`; `test/contract.typecheck.ts` makes `npm run typecheck` fail when the two drift (it is compiled, never run). A new command that reads a response casts it to a named copy and adds that copy to the check; an inline cast bypasses it.
