@@ -1,6 +1,7 @@
 import { afterEach, expect, test, vi } from 'vitest';
 import shelfHTML from '../src/shelf.html?raw';
 import { createTextShelf, linkFor } from '../src/text-shelf';
+import type { RequestOptions } from '../src/request';
 
 let dispose = () => {};
 const tick = async () => {
@@ -24,7 +25,7 @@ function mount() {
     },
   ];
   const request = vi.fn(
-    async (_path: string, method = 'GET', body?: unknown) => {
+    async (_path: string, { method = 'GET', body }: RequestOptions = {}) => {
       if (method === 'POST') {
         const item = {
           ...items[0],
@@ -91,8 +92,9 @@ test('text shelf loads lazily, sends exact text and clears only the sent draft',
     .querySelector('form#text-form')!
     .dispatchEvent(new Event('submit', { cancelable: true }));
   await tick();
-  expect(request).toHaveBeenCalledWith('/api/texts', 'POST', {
-    text: '  line one\nline two 🐟  ',
+  expect(request).toHaveBeenCalledWith('/api/texts', {
+    method: 'POST',
+    body: { text: '  line one\nline two 🐟  ' },
   });
   expect(draft().value).toBe('');
   expect(document.querySelector('#text-items pre')?.textContent).toBe(
@@ -117,13 +119,13 @@ test('clipboard denial offers selectable full text and deletion requires confirm
   expect(fallback.value).toBe('https://example.com/read/chapter-42/');
   expect(fallback.selectionEnd).toBe(fallback.value.length);
   click('[data-text-delete]');
-  expect(request.mock.calls.some((x) => x[1] === 'DELETE')).toBe(false);
+  expect(request.mock.calls.some((x) => x[1]?.method === 'DELETE')).toBe(false);
   click('[data-text-cancel]');
   click('[data-text-delete]');
   click('[data-text-confirm]');
   await vi.advanceTimersByTimeAsync(4100);
   await tick();
-  expect(request).toHaveBeenCalledWith('/api/texts/one', 'DELETE');
+  expect(request).toHaveBeenCalledWith('/api/texts/one', { method: 'DELETE' });
   expect(document.querySelectorAll('#text-items article')).toHaveLength(0);
 });
 
@@ -406,8 +408,10 @@ test('unchanged polls use ETags without re-reading bodies or rewriting live stat
   observer.observe(status, { childList: true });
   request.mockResolvedValueOnce(new Response(null, { status: 304 }));
   await shelf.refresh();
-  expect(request).toHaveBeenLastCalledWith('/api/texts', 'GET', undefined, {
-    'If-None-Match': 'W/"version-one"',
+  expect(request).toHaveBeenLastCalledWith('/api/texts', {
+    headers: { 'If-None-Match': 'W/"version-one"' },
+    notModified: true,
+    listing: true,
   });
   expect(observer.takeRecords()).toHaveLength(0);
   observer.disconnect();
@@ -561,23 +565,23 @@ test('a full Text swipe offers four-second Undo before deleting; partial and ver
   expect(
     document.querySelector('[data-text-undo]')?.hasAttribute('hidden'),
   ).not.toBe(false);
-  expect(request.mock.calls.some((x) => x[1] === 'DELETE')).toBe(false);
+  expect(request.mock.calls.some((x) => x[1]?.method === 'DELETE')).toBe(false);
   swipe(-180);
   await tick();
   expect(
     document.querySelector('[data-text-undo]')?.hasAttribute('hidden'),
   ).toBe(false);
-  expect(request.mock.calls.some((x) => x[1] === 'DELETE')).toBe(false);
+  expect(request.mock.calls.some((x) => x[1]?.method === 'DELETE')).toBe(false);
   await vi.advanceTimersByTimeAsync(0);
   click('[data-text-undo]');
   await vi.advanceTimersByTimeAsync(4100);
-  expect(request.mock.calls.some((x) => x[1] === 'DELETE')).toBe(false);
+  expect(request.mock.calls.some((x) => x[1]?.method === 'DELETE')).toBe(false);
   expect(
     document.querySelector('.text-card')?.classList.contains('text-pending'),
   ).toBe(false);
   swipe(-180);
   await vi.advanceTimersByTimeAsync(4100);
-  expect(request).toHaveBeenCalledWith('/api/texts/one', 'DELETE');
+  expect(request).toHaveBeenCalledWith('/api/texts/one', { method: 'DELETE' });
   expect(document.querySelector('.text-card')).toBeNull();
 });
 
@@ -603,13 +607,13 @@ test('gesture preference, native horizontal text scrolling and leaving cancel un
   wheel(card);
   shelf.activate(false);
   await vi.advanceTimersByTimeAsync(5000);
-  expect(request.mock.calls.some((x) => x[1] === 'DELETE')).toBe(false);
+  expect(request.mock.calls.some((x) => x[1]?.method === 'DELETE')).toBe(false);
   shelf.activate(true);
   await tick();
   wheel(card);
   window.dispatchEvent(new Event('pagehide'));
   await vi.advanceTimersByTimeAsync(5000);
-  expect(request.mock.calls.some((x) => x[1] === 'DELETE')).toBe(false);
+  expect(request.mock.calls.some((x) => x[1]?.method === 'DELETE')).toBe(false);
 });
 
 test('failed swipe deletion restores the row and teardown cancels pending deletion', async () => {
@@ -640,10 +644,10 @@ test('flushing the Text shelf commits released deletion', async () => {
   shelf.activate(true);
   await tick();
   swipe(-180);
-  expect(request.mock.calls.some((x) => x[1] === 'DELETE')).toBe(false);
+  expect(request.mock.calls.some((x) => x[1]?.method === 'DELETE')).toBe(false);
   shelf.flush();
   await tick();
-  expect(request).toHaveBeenCalledWith('/api/texts/one', 'DELETE');
+  expect(request).toHaveBeenCalledWith('/api/texts/one', { method: 'DELETE' });
 });
 
 test('mouse text selection never starts a Text swipe', async () => {
@@ -840,7 +844,7 @@ test('desktop mouse swipes on Text row whitespace offer Undo while selectable co
     swipe(-180, 0, false, target, 'mouse');
     expect(card.classList.contains('text-pending')).toBe(false);
   }
-  expect(request.mock.calls.some((x) => x[1] === 'DELETE')).toBe(false);
+  expect(request.mock.calls.some((x) => x[1]?.method === 'DELETE')).toBe(false);
 });
 
 test('Text swipe uses the Inbox Deleted morph and separate countdown while retaining expiry', async () => {
@@ -875,18 +879,18 @@ test('confirmed Text deletion uses the same four-second Undo grace as a swipe', 
     document.querySelector('[data-text-confirm]')?.closest('.morph'),
   ).not.toBeNull();
   click('[data-text-confirm]');
-  expect(request.mock.calls.some((x) => x[1] === 'DELETE')).toBe(false);
+  expect(request.mock.calls.some((x) => x[1]?.method === 'DELETE')).toBe(false);
   const undo = document.querySelector<HTMLElement>('[data-text-undo]')!;
   expect(document.activeElement).toBe(undo);
   undo.click();
   await vi.advanceTimersByTimeAsync(4100);
-  expect(request.mock.calls.some((x) => x[1] === 'DELETE')).toBe(false);
+  expect(request.mock.calls.some((x) => x[1]?.method === 'DELETE')).toBe(false);
   click('[data-text-delete]');
   click('[data-text-confirm]');
   await vi.advanceTimersByTimeAsync(3999);
-  expect(request.mock.calls.some((x) => x[1] === 'DELETE')).toBe(false);
+  expect(request.mock.calls.some((x) => x[1]?.method === 'DELETE')).toBe(false);
   await vi.advanceTimersByTimeAsync(1);
-  expect(request).toHaveBeenCalledWith('/api/texts/one', 'DELETE');
+  expect(request).toHaveBeenCalledWith('/api/texts/one', { method: 'DELETE' });
 });
 
 test('committing a Text deletion shows the shared spinner and a failed DELETE restores the actions', async () => {
