@@ -60,6 +60,8 @@ Commits: the `refactor(server)` commit and the `docs(stages)` commit on `t3/arch
 - No existing test file changed except `server/test/fixtures.ts` (a new optional parameter); no assertion changed.
 - Not run: the CI browser checks (`scripts/acceptance-*-browser.test.ts`) need a pinned Playwright Chromium and ffmpeg the box does not have. They reach the lifecycle only through `createApp` and `app.cleanup()`, which keep their signatures; CI runs them on the PR.
 
+- After review (coordinator, stage 292): `shelf.test.ts` has four tests. The deadline test also has a 3-byte completed file and checks `usedBytes` drops to 0 exactly at its deadline; the new test holds a file's lock while Cleanup starts, moves its deadline, and checks the file survives (it fails with the recheck under the lock removed). `server/README.md` lists `running`, and the SQL twin's comment says which `?` is now. Server tests 85/85 on this branch; the full check passed on the review fix commit (record 292).
+
 ## Findings and limitations
 
 - No boundary disagreement was found, so nothing was kept apart for that reason.
