@@ -47,11 +47,11 @@ Sessions, login flow replays, pairings and agent tokens (`auth.ts`, `agents.ts`)
 - `server/src/storage.ts`: `expired`, `expiredSQL`, `LIVE`, `Storage.expired`; every text query and check and `saveRetention` use them; the constructor no longer prunes texts.
 - `server/src/shelf.ts` (new): `shelfLifecycle` with `recover`, `cleanup` and `running`.
 - `server/src/app.ts`: `checkFile` and the file listing use `storage.expired`; `recover`, `cleanup` and the timer moved out; `AppOptions.schedule` and its default `every`; `close()` stops the schedule and awaits `shelf.running()`. The returned object is unchanged.
-- `server/test/shelf.test.ts` (new, three tests): Cleanup removes a partial, a completed file and a text exactly at each deadline and not a millisecond before, releasing the reservation and the object, and prunes the other records on every pass; recovery forgets a row whose object is missing, removes a row without tus metadata, an oversized object and an expired partial (at its exact deadline) and an expired text, completes a full partial dated no later than now even when its mtime is ahead, and keeps a resumable partial with its reservation; `createApp` schedules Cleanup at 60000 ms on the injected schedule, the scheduled task starts a real pass, and `close()` stops it once.
+- `server/test/shelf.test.ts` (new; three tests, four after review): Cleanup removes a partial, a completed file and a text exactly at each deadline and not a millisecond before, releasing the reservation and the object, and prunes the other records on every pass; recovery forgets a row whose object is missing, removes a row without tus metadata, an oversized object and an expired partial (at its exact deadline) and an expired text, completes a full partial dated no later than now even when its mtime is ahead, and keeps a resumable partial with its reservation; `createApp` schedules Cleanup at 60000 ms on the injected schedule, the scheduled task starts a real pass, and `close()` stops it once.
 - `server/test/fixtures.ts`: optional `options: AppOptions`.
 - `server/README.md`: the test-injection paragraph names `schedule`, `src/shelf.ts`, the expiry rule and the new test.
 
-Commits: the `refactor(server)` commit and the `docs(stages)` commit on `t3/arch-5-shelf-lifecycle`.
+Commits: the `refactor(server)` commit and the `docs(stages)` commit, then after review the `test(server)` lifecycle review fixes and this record's update, on `t3/arch-5-shelf-lifecycle`.
 
 ## Verification
 
