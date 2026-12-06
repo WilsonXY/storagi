@@ -1,6 +1,6 @@
 # The root deploy helper treats its caller as hostile
 
-`scripts/storagi-promote` runs as root through a passwordless sudo rule (`deploy/storagi-deploy.sudoers`) that the auto-deploy account may use. That account picks the release code, so the helper assumes the caller and the release are both hostile: release code only ever runs as the `storagi` account under systemd, root never runs it, never reads the staging directory with its own uid, never installs units or sudoers files, and writes only under the release and backup directories. [System service](../system-service.md) ("What the helper never does") and [auto-deploy](../auto-deploy.md) ("Threat model") describe the full procedure; this ADR records the reasons that only lived in code comments.
+`scripts/storagi-promote` runs as root through a passwordless sudo rule (`deploy/storagi-deploy.sudoers`) that the auto-deploy account may use. That account picks the release code, so the helper assumes the caller and the release are both hostile: release code only ever runs as the `storagi` account under systemd, root never runs it, never reads the staging directory with its own uid, never installs units or sudoers files, and writes only under `/opt/storagi` and `/var/backups/storagi`. [System service](../system-service.md) ("What the helper never does") and [auto-deploy](../auto-deploy.md) ("Threat model") describe the full procedure; this ADR records the reasons that only lived in code comments.
 
 ## Decision
 

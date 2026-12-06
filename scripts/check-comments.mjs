@@ -5,9 +5,9 @@ import { pathToFileURL } from 'node:url';
 export const BASELINE = 'scripts/comment-baseline.json';
 const SKIPPED = /\.(md|json|png|webp|woff2|ico|svg|txt)$|^LICENSE$/;
 const REGEX_AFTER =
-  /^([(,=:[!&|?{};+\-*%<>~^]|return|typeof|case|do|else|in|of|new|delete|void|throw|yield|await|)$/;
-const DIRECTIVE = /^\/\/ @vitest-environment \w+$/m;
-const ACTIONS_PIN = /^\s*-?\s*uses:\s*\S+@[0-9a-f]{40}\s+#\s*v[\w.]*\s*$/;
+  /^([(,=:[!&|?{};+\-*%<>~^]|return|typeof|case|default|do|else|in|of|new|delete|void|throw|yield|await|)$/;
+const DIRECTIVE = /^\/\/ @vitest-environment \w+$/;
+const ACTIONS_PIN = /^\s*-?\s*uses:\s*\S+@[0-9a-f]{40} # v\d+(\.\d+)*$/;
 
 function skipQuoted(src, i, quote) {
   for (i++; i < src.length && src[i] !== quote; i++) if (src[i] === '\\') i++;
@@ -30,6 +30,7 @@ function skipRegex(src, i) {
 function scanScript(src, i, end, found, closeOnBrace) {
   let prev = '';
   let depth = 0;
+  const parens = [];
   while (i < end) {
     const c = src[i];
     const next = src[i + 1];
@@ -61,8 +62,17 @@ function scanScript(src, i, end, found, closeOnBrace) {
     } else if (/[\w$]/.test(c)) {
       const start = i;
       while (i < end && /[\w$]/.test(src[i])) i++;
-      prev = src.slice(start, i);
+      prev = prev === '.' ? 'x' : src.slice(start, i);
+    } else if ((c === '+' || c === '-') && next === c) {
+      i += 2;
+      prev = 'x';
     } else {
+      if (c === '(') parens.push(prev);
+      if (c === ')' && /^(if|while|for|with)$/.test(parens.pop())) {
+        prev = ';';
+        i++;
+        continue;
+      }
       if (c === '{') depth++;
       if (c === '}' && depth-- === 0 && closeOnBrace) return i + 1;
       prev = c;
@@ -84,57 +94,87 @@ function scanCss(src, i, end, found) {
 }
 
 function scanHtml(src, found) {
-  const embedded = /<(script|style)\b[^>]*>([\s\S]*?)<\/\1>|<!--[\s\S]*?-->/g;
+  const embedded =
+    /<(script|style)\b[^>]*>([\s\S]*?)<\/\1\s*>|<!--[\s\S]*?-->/gi;
   for (const m of src.matchAll(embedded)) {
     if (!m[1]) found.push(m.index);
     else {
       const start = m.index + m[0].indexOf('>') + 1;
       const end = start + m[2].length;
-      if (m[1] === 'script') scanScript(src, start, end, found, false);
+      if (m[1].toLowerCase() === 'script')
+        scanScript(src, start, end, found, false);
       else scanCss(src, start, end, found);
     }
   }
 }
 
-function scanHash(src, found, trailing) {
+function heredocEnd(src, i, [, strip, , word]) {
+  for (let p = i + 1; p <= src.length;) {
+    const eol = src.indexOf('\n', p) < 0 ? src.length : src.indexOf('\n', p);
+    const line = src.slice(p, eol);
+    if ((strip ? line.replace(/^\t+/, '') : line) === word) return eol - 1;
+    p = eol + 1;
+  }
+  return src.length;
+}
+
+function scanHash(path, src, found, mode) {
+  const shell = mode === 'shell';
+  const marks = mode === 'unit' ? '#;' : '#';
+  const after = { shell: /[ \t;&|()]/, yaml: /[ \t]/ }[mode];
   let quote = '';
   let lineStart = true;
+  let heredoc = null;
   for (let i = 0; i < src.length; i++) {
     const c = src[i];
     if (quote) {
-      if (c === '\\' && quote === '"') i++;
-      else if (c === quote) quote = '';
+      if (c === '\\' && quote !== "'") i++;
+      else if (c === (quote === '$' ? "'" : quote)) quote = '';
     } else if (
-      c === '#' &&
-      (lineStart || (trailing && /[ \t]/.test(src[i - 1])))
+      marks.includes(c) &&
+      (lineStart || (c === '#' && after?.test(src[i - 1])))
     ) {
-      const eol = src.indexOf('\n', i);
-      const lineFrom = src.lastIndexOf('\n', i) + 1;
-      const line = src.slice(lineFrom, eol < 0 ? src.length : eol);
-      if (!(i === 0 && src[1] === '!') && !ACTIONS_PIN.test(line))
-        found.push(i);
-      i = (eol < 0 ? src.length : eol) - 1;
-    } else if (trailing && (c === "'" || c === '"')) quote = c;
+      const eol = src.indexOf('\n', i) < 0 ? src.length : src.indexOf('\n', i);
+      const line = src.slice(src.lastIndexOf('\n', i) + 1, eol);
+      const pin = mode === 'yaml' && ACTIONS_PIN.test(line);
+      if (!(i === 0 && src[1] === '!') && !pin) found.push(i);
+      i = eol - 1;
+      continue;
+    } else if (shell && c === '\\') i++;
+    else if (shell && c === '$' && src[i + 1] === "'") ((quote = '$'), i++);
+    else if (shell && (c === "'" || c === '"')) quote = c;
+    else if (shell && src.startsWith('<<', i) && src[i + 2] !== '<') {
+      heredoc = /^<<(-?)\s*(['"]?)([\w.-]+)\2/.exec(src.slice(i)) ?? heredoc;
+    }
+    if (c === '\n' && heredoc) {
+      i = heredocEnd(src, i, heredoc);
+      heredoc = null;
+    }
     if (c === '\n') lineStart = true;
     else if (!/[ \t]/.test(c)) lineStart = false;
   }
+  if (quote)
+    throw new Error(`${path}: unclosed ${quote}; cannot count its comments`);
 }
 
 export function findComments(path, src) {
   const found = [];
-  if (/\.(ts|tsx|js|mjs|cjs)$/.test(path))
+  if (/\.(jsx|tsx)$/.test(path))
+    throw new Error(
+      `${path}: JSX is not supported; extend scripts/check-comments.mjs`,
+    );
+  if (/\.(ts|js|mjs|cjs)$/.test(path))
     scanScript(src, 0, src.length, found, false);
   else if (path.endsWith('.css')) scanCss(src, 0, src.length, found);
   else if (path.endsWith('.html')) scanHtml(src, found);
-  else {
-    const shell =
-      /\.sh$|^\.githooks\//.test(path) || /^#!.*\b(ba)?sh\b/.test(src);
-    scanHash(src, found, shell || /\.ya?ml$|\.env/.test(path));
-  }
+  else if (/\.sh$|^\.githooks\//.test(path) || /^#!.*\b(ba)?sh\b/.test(src))
+    scanHash(path, src, found, 'shell');
+  else if (/\.ya?ml$/.test(path)) scanHash(path, src, found, 'yaml');
+  else if (/\.(service|timer|socket|mount|path)$|(^|\/)\.env/.test(path))
+    scanHash(path, src, found, 'unit');
+  else scanHash(path, src, found, 'line');
   return found
-    .filter(
-      (at) => !src.startsWith(src.slice(at).match(DIRECTIVE)?.[0] ?? '\0', at),
-    )
+    .filter((at) => at !== 0 || !DIRECTIVE.test(src.split('\n', 1)[0]))
     .map((at) => src.slice(0, at).split('\n').length);
 }
 
@@ -181,14 +221,12 @@ if (import.meta.url === pathToFileURL(process.argv[1] ?? '').href) {
     .split('\0')
     .filter(Boolean);
   const found = countAll(files, (file) => readFileSync(file, 'utf8'));
-  const baseline = JSON.parse(readFileSync(BASELINE, 'utf8'));
+  let baseline = JSON.parse(readFileSync(BASELINE, 'utf8'));
   if (process.argv.includes('--update')) {
-    writeFileSync(
-      BASELINE,
-      `${JSON.stringify(lowered(found, baseline), null, 2)}\n`,
-    );
+    baseline = lowered(found, baseline);
+    writeFileSync(BASELINE, `${JSON.stringify(baseline, null, 2)}\n`);
   }
-  const errors = compare(found, JSON.parse(readFileSync(BASELINE, 'utf8')));
+  const errors = compare(found, baseline);
   if (errors.length) {
     console.error(
       `Comments are banned; record decisions in docs/adr/ instead (see .claude/skills/delete-comment).\n${errors.join('\n')}`,

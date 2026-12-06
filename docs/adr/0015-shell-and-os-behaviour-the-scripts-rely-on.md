@@ -10,8 +10,7 @@ Like [ADR 0014](0014-browser-behaviour-the-dashboard-relies-on.md), these are co
 - **Netlink for the dedicated tailscaled** (`deploy/tailscaled-storagi.service`). `RestrictAddressFamilies` keeps `AF_NETLINK` so tailscaled can follow the host's network changes.
 - **Windows config rename** (`cli/src/storagi.ts`, `login`). Antivirus or indexing can hold the new config file for a moment, so the rename over the old one retries briefly on `EPERM`, `EBUSY` or `EACCES`.
 - **Windows `npm`** (`cli/src/storagi.ts`, `update`). `npm` is `npm.cmd` on Windows, which Node starts only through a shell, and the shell would parse the shelf URL; the CLI runs the `npm-cli.js` that ships with `node.exe` directly instead.
-- **Agent names** (`server/src/agents.ts`, `Agents.start`). The owner approves a pairing by reading the name, so control, format (`Cf`, which includes bidi overrides), surrogate and line or paragraph separator characters (`Zl`, `Zp`) are refused: they could disguise the name in the confirm box.
 
 ## Evidence
 
-Stages 39-74, the auto-deploy stages, stage 134 (pre-commit hook), the agent stages, and the comment audit (stages 296 and 297).
+Stages 39-74, the auto-deploy stages, stage 134 (pre-commit hook), and the comment audit (stages 296 and 297).

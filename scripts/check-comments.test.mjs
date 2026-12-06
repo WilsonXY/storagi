@@ -11,8 +11,25 @@ test('finds line and block comments in scripts, not lookalikes in strings, templ
     '   spans */',
     '// @vitest-environment node',
     'if (a) { b(); } // after brace',
+    "if (x) /'/.test(y); // after a condition",
+    'y.return / 2; // after a property named like a keyword',
+    'const a = 1; // @vitest-environment node',
+    'a++ / 2; // after a postfix increment',
+    'export default /https?:\\/\\//;',
   ].join('\n');
-  assert.deepEqual(findComments('a.ts', src), [1, 2, 4, 7]);
+  assert.deepEqual(findComments('a.ts', src), [1, 2, 4, 6, 7, 8, 9, 10, 11]);
+  assert.deepEqual(
+    findComments('b.ts', '// @vitest-environment node\nx(); // c'),
+    [2],
+  );
+});
+
+test('a quote left open in a shell script fails instead of hiding later comments; JSX is refused', () => {
+  assert.throws(
+    () => findComments('a.sh', "echo 'unfinished\nfoo # c\n"),
+    /unclosed '/,
+  );
+  assert.throws(() => findComments('a.tsx', 'x'), /JSX is not supported/);
 });
 
 test('finds CSS and HTML comments, including embedded scripts and styles', () => {
@@ -22,20 +39,32 @@ test('finds CSS and HTML comments, including embedded scripts and styles', () =>
   );
   const html = `<!-- one -->\n<style>p { color: red; } /* two */</style>\n<script>let s = "<!-- no -->"; // three\n</script>`;
   assert.deepEqual(findComments('a.html', html), [1, 2, 3]);
+  assert.deepEqual(findComments('b.html', '<SCRIPT>// one</SCRIPT >'), [1]);
 });
 
 test('shell comments skip shebangs, quotes and parameter lengths; units count whole lines only', () => {
   const sh = `#!/bin/sh\n# one\necho "# no" '# no' \${#x} # two\nurl=a#b\n`;
   assert.deepEqual(findComments('run.sh', sh), [2, 3]);
+  const heredoc = `cat <<EOF\n# data\nDon't\nEOF\ncat <<-'END'\n\t# data\n\tEND\necho \\' $'it\\'s' hi;# three\n`;
+  assert.deepEqual(findComments('run.sh', heredoc), [8]);
   assert.deepEqual(
     findComments('deploy/x.service', `# one\nExecStart=/bin/x # arg\n; two\n`),
+    [1, 3],
+  );
+  assert.deepEqual(
+    findComments('server/.env.example', `; one\nA=b # value\n`),
     [1],
+  );
+  assert.deepEqual(
+    findComments('x.yml', `name: Owner's check\nrun: x # two\n`),
+    [2],
   );
 });
 
 test('Actions version pins are exempt', () => {
-  const yml = `steps:\n  - uses: actions/checkout@${'a'.repeat(40)} # v6\n  # one\n`;
-  assert.deepEqual(findComments('.github/workflows/x.yml', yml), [3]);
+  const pin = `uses: actions/checkout@${'a'.repeat(40)}`;
+  const yml = `steps:\n  - ${pin} # v6\n  # one\n  - ${pin} # v6 why\n`;
+  assert.deepEqual(findComments('.github/workflows/x.yml', yml), [3, 4]);
 });
 
 test('the ratchet rejects growth and new files, and asks to lower a stale baseline', () => {

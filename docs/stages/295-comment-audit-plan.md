@@ -31,20 +31,20 @@ The starting counts come from a throwaway inventory (TypeScript 5.9's comment ra
 
 - **The owner's ADR guidance.** The owner pointed to a post by Matt Pocock on ADRs. Only the post itself could be read; its replies did not load. Its three points match the bar above: write an ADR when the decision is made, delete or mark ADRs that are no longer true, and write one only for a decision that is hard to reverse, surprising and a real trade-off. Its "straight to main, no PR" advice is not followed here, because the owner's workflow puts every change through a PR.
 - **Ratchet, not a big bang.** The rule fails a file that has more comments than `scripts/comment-baseline.json` allows; files not listed allow none. A count below the baseline also fails until `--update` lowers it, so the baseline always matches the tree and cannot refill. `--update` never raises a count.
-- **A small scanner, not ESLint.** The repository has no linter. ESLint would need a plugin for a "no comments" rule and would not read shell, systemd, YAML, CSS or HTML. Instead, `scripts/check-comments.mjs` (Node, no dependencies) tokenizes TypeScript and JavaScript, CSS, HTML with its embedded scripts and styles, and `#`-comment files. The workspace TypeScript is 7.0, which has no compiler API.
-- **Decision records already written elsewhere are not copied.** Of the 100 Decision Records, about two thirds were already recorded in a README, a guide in `docs/`, an ADR or the design handoff. The agents' records say where. The rest became ten themed ADRs and one amended ADR.
-- **The owner was away.** The owner asked the coordinator to use its judgement through to the PR, and not to use Gemini Neon (Antigravity) on this thread.
+- **A small scanner, not ESLint.** The repository has no linter. ESLint would need a plugin for a "no comments" rule and would not read shell, systemd, YAML, CSS or HTML. Instead, `scripts/check-comments.mjs` (Node, no dependencies) tokenizes TypeScript and JavaScript, CSS, HTML with its embedded scripts and styles, and `#`-comment files. The server and CLI pin TypeScript 7.0, which has no compiler API; `web/`'s TypeScript 5.9 has one, but the root check would then depend on `web/node_modules`. Instead the scanner was cross-checked against TypeScript 5.9 (see Verification).
+- **Decision records already written elsewhere are not copied.** Of the 97 Decision Records (100 before review reclassified three contrast notes), about two thirds were already recorded in a README, a guide in `docs/`, an ADR or the design handoff. The agents' records say where. The rest became nine themed ADRs, an amendment to ADR 0002, and two sentences in READMEs: the Dependabot major-version policy (README) and the reason for the agent-name character rule (`server/README.md`), which review found below the ADR bar or in the wrong ADR.
+- **The owner was away.** The owner asked the coordinator to use its judgement through to the PR. They first ruled out Gemini Neon (Antigravity) on this thread, then allowed it for the review.
 
 ## Changes
 
 - **Comments.** The four area stages deleted every comment except eight kept ones. See [296](296-comment-audit-server-cli.md), [297](297-comment-audit-scripts-ops.md), [298](298-comment-audit-web.md) and [299](299-comment-audit-design.md).
 - **Lint rule.** `scripts/check-comments.mjs`, with its tests in `scripts/check-comments.test.mjs` and the baseline in `scripts/comment-baseline.json`. `npm run lint:comments` runs the tests and the check, and `npm run check` (and so CI) runs it first.
   - Exempt: GitHub Actions version pins and `// @vitest-environment`, the only tool directives in the tree.
-  - In systemd units, the sudoers rule and ignore files, only whole-line `#` comments count, as those formats define. Shell, YAML and env files also count trailing `#` comments outside quotes.
+  - Only whole-line comments count in systemd units (`#` or `;`), the sudoers rule and ignore files (`#`), as those formats define. Shell, YAML and env files also count trailing `#` comments outside quotes, and a quote left open fails the check instead of hiding later comments. A `@vitest-environment` directive is exempt only on a file's first line.
 - **ADRs.**
-  - New: [0007](../adr/0007-sandboxed-hover-previews.md) Hover preview sandbox, [0008](../adr/0008-root-deploy-helper-distrusts-its-caller.md) root deploy helper, [0009](../adr/0009-startup-errors-never-echo-config-values.md) startup errors, [0010](../adr/0010-deferred-delete-flushes-on-page-close.md) deferred delete on close, [0011](../adr/0011-koi-motion-is-the-owners-switch.md) koi motion, [0012](../adr/0012-brand-mark-is-baked-data.md) brand mark, [0013](../adr/0013-two-typefaces-figures-in-mono.md) typefaces, [0014](../adr/0014-browser-behaviour-the-dashboard-relies-on.md) browser behaviour, [0015](../adr/0015-shell-and-os-behaviour-the-scripts-rely-on.md) shell and OS behaviour, [0016](../adr/0016-major-dependency-updates-are-planned.md) major dependency updates.
+  - New: [0007](../adr/0007-sandboxed-hover-previews.md) Hover preview sandbox, [0008](../adr/0008-root-deploy-helper-distrusts-its-caller.md) root deploy helper, [0009](../adr/0009-startup-errors-never-echo-config-values.md) startup errors, [0010](../adr/0010-deferred-delete-flushes-on-page-close.md) deferred delete on close, [0011](../adr/0011-koi-motion-is-the-owners-switch.md) koi motion, [0012](../adr/0012-brand-mark-is-baked-data.md) brand mark, [0013](../adr/0013-two-typefaces-figures-in-mono.md) typefaces, [0014](../adr/0014-browser-behaviour-the-dashboard-relies-on.md) browser behaviour and [0015](../adr/0015-shell-and-os-behaviour-the-scripts-rely-on.md) shell and OS behaviour.
   - Amended: [0002](../adr/0002-tus-resumable-uploads.md) now says tus's `expiration` extension is left out on purpose.
-  - Not moved: the contrast-ratio notes on colour tokens fall below the bar; one of them was also wrong (6.9:1 against a measured 8.2:1).
+  - Not moved: the contrast-ratio notes on colour tokens are facts, not decisions, and one was wrong (6.9:1 against a measured 8.2:1); stage 298's ledger now lists them as Tautology and Stale.
 - **Issues for the 11 Excuses:**
 
   | Issue                                                | Shortcut                                                              | Stage |
@@ -68,7 +68,7 @@ The starting counts come from a throwaway inventory (TypeScript 5.9's comment ra
 
 - **Scanner against TypeScript.** At `8ae8e88`, `findComments` and TypeScript 5.9's comment ranges were run over every tracked `.ts`, `.js` and `.mjs` file. They agree on all 708 comments, except the exempt `@vitest-environment` directive. The throwaway inventory had missed comments just before a closing `}`, which the agents found by reading the files.
 - **Tests.**
-  - `node --test scripts/check-comments.test.mjs` passes 6 of 6.
+  - `node --test scripts/check-comments.test.mjs` passes 7 of 7 after the review fixes (6 of 6 before).
   - Four mutations of the scanner each made a test fail: regex literals treated as code, the pin exemption removed, trailing shell comments ignored, and `lowered` keeping zero counts.
 - **Remote check.** `npm run setup && npm run format:check && npm run check` ran on the remote box via `remote-run.sh`, on the full audited tree before the ADRs and skill were added, and exited 0:
   - format check clean;
@@ -99,4 +99,4 @@ The starting counts come from a throwaway inventory (TypeScript 5.9's comment ra
 
 ## Handoff
 
-Ready for the independent review under the owner's reviewer routing, without Antigravity. The review record will be stage 300.
+Reviewed in [stage 300](300-comment-audit-reviews.md); the review fixes are listed there.

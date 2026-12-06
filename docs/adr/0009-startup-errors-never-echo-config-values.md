@@ -1,6 +1,6 @@
 # Startup errors print configuration messages, which never contain configured values
 
-When the server fails to start, `server/src/main.ts` prints the error message verbatim only if it starts with one of `loadConfig`'s prefixes (`Missing `, `Invalid `, `PUBLIC_ORIGIN `, `DATA_DIR `, `OWNER_GOOGLE_SUB `); anything else becomes a generic message. That makes a rule for `server/src/config.ts`: every message with one of those prefixes names the setting and the problem, never the configured value, because the values include the Google client secret. The owner gets an actionable message in the journal, and a misconfigured secret never reaches it.
+When the server fails to start, `server/src/main.ts` prints the error message verbatim only if it starts with one of `loadConfig`'s prefixes (`Missing `, `Invalid `, `PUBLIC_ORIGIN `, `DATA_DIR `, `OWNER_GOOGLE_SUB `); anything else becomes a generic message. That makes a rule for `server/src/config.ts`: a message with one of those prefixes never includes a configured value, because the values include the Google client secret. The messages `loadConfig` writes name the setting and the problem; the one it does not write, the `Invalid URL` error from parsing `PUBLIC_ORIGIN`, names neither but leaks nothing. The owner gets an actionable message in the journal, and a misconfigured secret never reaches it.
 
 ## Evidence
 

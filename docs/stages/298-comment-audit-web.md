@@ -26,7 +26,7 @@ Only comments were deleted, in 34 files under `web/` (`git diff --stat -- web`: 
 - A script read `git diff -U0 -- web` and checked that every removed line is a comment, a block-comment continuation or blank, and that every added line is a removed line with its trailing comment cut. The only lines it flagged were inner lines of the multi-line block comments at `web/src/style.css:1-3` and `web/src/tokens.css:1-7`, which are comment text.
 - A rescan of the working tree finds one comment left in `web/`: the kept `// @vitest-environment node`.
 - `git grep` for tests or scripts that read `web/` source text found only `?raw` imports of `shelf.html` into `innerHTML` (`web/src/dashboard.ts`, `web/tests/retention-setting.test.ts`, `web/tests/text-shelf.test.ts`, `web/tests/transfer-view.test.ts`). None of them match comment text, take snapshots or count lines. `web/tests/font-build.test.ts` builds the CSS and checks fonts and `@font-face`, not comments.
-- Counts per kind (ledger rows / individual comments): Tautology 267 / 282, Stale 4 / 9, Excuse 4 / 4, Decision Record 25 / 31, Kept 1 / 1. Total 301 rows, 327 comments.
+- Counts per kind (ledger rows / individual comments): Tautology 269 / 284, Stale 5 / 10, Excuse 4 / 4, Decision Record 22 / 28, Kept 1 / 1. Total 301 rows, 327 comments. (The coordinator reclassified the three contrast notes after review; see stage 300.)
 - `git diff --numstat -- web` (added, removed):
 
 ```text
@@ -83,7 +83,7 @@ Net 305 lines shorter. Not run here: tests, typecheck and build (they are for th
 The coordinator receives:
 
 - the uncommitted deletions in `web/`;
-- 25 Decision Record rows grouped under nine proposed ADR themes below, three of them already recorded in part;
+- 25 Decision Record rows (22 after the coordinator's review reclassification) grouped under nine proposed ADR themes below, three of them already recorded in part;
 - three issue drafts covering the four Excuse rows;
 - one Kept directive.
 
@@ -289,11 +289,11 @@ Lines are at the starting commit `8ae8e88`.
 | `web/src/tokens.css`                  | 1-7       | Decision Record | Two faces: figures in mono, words in Leon Sans                   |
 | `web/src/tokens.css`                  | 9-10      | Decision Record | Self-host full JetBrains Mono for block glyphs                   |
 | `web/src/tokens.css`                  | 33        | Tautology       | Section label for tokens                                         |
-| `web/src/tokens.css`                  | 41        | Decision Record | Text greys keep 4.5:1 contrast                                   |
+| `web/src/tokens.css`                  | 41        | Tautology       | Measured contrast; a fact, below the ADR bar (coordinator)       |
 | `web/src/tokens.css`                  | 45        | Tautology       | Token names and values say it                                    |
-| `web/src/tokens.css`                  | 47        | Decision Record | Measured contrast of koi text colour                             |
+| `web/src/tokens.css`                  | 47        | Stale           | Says 6.9:1; `#ff7a59` on black is 8.2:1 (coordinator)            |
 | `web/src/tokens.css`                  | 50        | Tautology       | Token name says it                                               |
-| `web/src/tokens.css`                  | 51        | Decision Record | Status colours lifted for 4.5:1                                  |
+| `web/src/tokens.css`                  | 51        | Tautology       | Measured contrast; a fact, below the ADR bar (coordinator)       |
 | `web/src/tokens.css`                  | 55        | Tautology       | Token value says it                                              |
 | `web/src/tokens.css`                  | 56        | Tautology       | Section label for tokens                                         |
 | `web/src/tokens.css`                  | 67        | Tautology       | Token values say it                                              |
@@ -558,7 +558,7 @@ const handle = picker({ suggestedName: f.name }); // Must run synchronously in t
    characters the ASCII layer draws with, and the fallback fonts that fill in for them have other widths. */
 ```
 
-22-24. `web/src/tokens.css`, `:root` colour tokens (`--text`/`--muted`/`--faint`, `--koi-ink`, `--positive`/`--negative`). Not recorded. Uncertain: these may be below the ADR bar.
+22-24. `web/src/tokens.css`, `:root` colour tokens (`--text`/`--muted`/`--faint`, `--koi-ink`, `--positive`/`--negative`). Reclassified by the coordinator after review (stage 300): the two ratio notes are Tautology and the `--koi-ink` ratio is Stale (8.2:1, not 6.9:1). Kept here for the record.
 
 ```css
 /* ink: two greys that read apart, both >= 4.5:1 on #111214 */

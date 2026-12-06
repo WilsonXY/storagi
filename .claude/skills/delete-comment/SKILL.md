@@ -6,11 +6,13 @@ argument-hint: '[path or area, default: whole repository]'
 
 # Delete comments
 
-Storagi bans code comments (`scripts/check-comments.mjs`, run by `npm run lint:comments` and `npm run check`). The reason a piece of code exists goes in an ADR, a test or the code itself, never in a comment. Comments that predate the ban are listed per file in `scripts/comment-baseline.json`, a ratchet: a file may never gain comments, and the baseline only goes down. This skill removes what is left. It was first run in stages 295-299.
+Storagi bans code comments (`scripts/check-comments.mjs`, run by `npm run lint:comments` and `npm run check`). The reason a piece of code exists goes in an ADR, a test or the code itself, never in a comment. Comments that predate the ban are counted per file in `scripts/comment-baseline.json`, a ratchet: a file may never gain comments, and the baseline only goes down. It counts, so swapping one comment for another in the same file passes the check; review catches that. This skill removes what is left. It was first run in stages 295-299.
 
 ## Scope
 
 Use the argument as the area (a path or folder). With no argument, take every file in `scripts/comment-baseline.json`, then run `npm run lint:comments` to confirm nothing else has comments. `node scripts/check-comments.mjs` names the lines of any file that exceeds its baseline. To list every comment in an area, call `findComments(path, text)` exported by that script.
+
+The scanner is a heuristic tokenizer, cross-checked against TypeScript's own scanner. It refuses JSX files, fails when a shell quote is left open, and can count a `<!--` inside an HTML attribute as a comment; extend it (with a test) rather than working around it.
 
 The only exemptions are comments a tool reads: GitHub Actions version pins (`uses: owner/action@<sha> # vN`, which Dependabot rewrites) and `// @vitest-environment <env>`. Shebangs are not comments.
 
