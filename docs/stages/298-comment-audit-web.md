@@ -74,7 +74,7 @@ Net 305 lines shorter. Not run here: tests, typecheck and build (they are for th
 - **A recorded decision that has drifted.** `web/src/tokens.css:414-415` said "interface transitions always play" and that there is "deliberately no prefers-reduced-motion override". `web/src/style.css` now ends with `@media (prefers-reduced-motion: reduce)`, which turns off the panel transitions of `.body`, `.details` and `#nav-transfers`. So the comment was Stale, and `design/explorations/HANDOFF.md` (Settings → Swimming koi row) is out of date in the same way. The decision that still holds, in `web/src/preferences.ts`, is narrower: the koi motion switch ignores the OS setting.
 - **Two comments contradicted each other** about touch `pointerleave`. `web/src/koi.ts:725` said a touch "never sends a plain pointerleave", and `web/tests/dashboard.test.ts:1425` said "a touch sends pointerleave after pointerup". Both were deleted (Tautology), so nothing in the code makes either claim now.
 - **Uncertain calls** where a second opinion would help:
-  - The contrast tokens (`web/src/tokens.css:41`, `:47`, `:51`) are listed as Decision Records, but they may be below the ADR bar.
+  - The contrast tokens (`web/src/tokens.css:41`, `:47`, `:51`) were listed as Decision Records, but they may be below the ADR bar. (The coordinator later reclassified them as Tautology and Stale; see the ledger.)
   - So may the smaller browser quirks: `web/src/gestures.ts:71` and `:305`, `web/src/transfers.ts:185`, `web/src/style.css:2315` and `web/src/tokens.css:407`.
   - `web/src/text-shelf.ts:316` and `web/src/dashboard.ts:228` are listed as one Excuse (held renders). You could read them as plain explanations instead.
 

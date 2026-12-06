@@ -116,7 +116,7 @@ git commit
 - Never commit a secret report. Investigate findings privately, rotate any credential that was really exposed, and add only narrow, evidenced false-positive exceptions. Gitleaks honours `.gitleaks.toml`, `.gitleaksignore` and inline `gitleaks:allow` comments (which the comment ban blocks), so any change that adds one needs explicit review.
 - When updating Gitleaks, change the local version, the CI version and the checksum together.
 
-Dependabot (`.github/dependabot.yml`) opens weekly PRs for minor and patch updates but ignores major versions: a major update is planned as its own task, and the rule also keeps `@types/node` on the deployed Node major (22). Security updates are not affected.
+Dependabot (`.github/dependabot.yml`) opens weekly PRs for npm minor and patch updates but ignores npm major versions: a major update is planned as its own task, and the rule also keeps `@types/node` on the deployed Node major (22). Security updates and GitHub Actions updates are not affected.
 
 Code comments are banned: `npm run lint:comments` (part of `npm run check`) fails when a file has more comments than `scripts/comment-baseline.json` allows, and new files allow none. The baseline only goes down; after deleting comments, `npm run lint:comments -- --update` lowers it. Record the reason for a decision in an ADR in [docs/adr](docs/adr/), not a comment. The `/delete-comment` skill (`.claude/skills/delete-comment/`) repeats the audit that introduced the ban.
 
