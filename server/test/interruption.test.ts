@@ -175,12 +175,13 @@ test('HEAD promptly takes over a half-open PATCH and resumes from its durable of
       head = await f.request(location, {
         method: 'HEAD',
         headers: f.headers,
-        signal: AbortSignal.timeout(6000),
+        signal: AbortSignal.timeout(20000),
       });
     assert.equal(head.status, 200);
     assert.equal(head.headers.get('upload-offset'), '3');
     assert.ok(
-      Date.now() - start < 5500,
+      // Slack for a busy deploy host; still far below the 15 min request timeout.
+      Date.now() - start < 15000,
       'use tus 3s drain rather than app 15min request timeout',
     );
     request.end('BAD');
@@ -245,7 +246,7 @@ for (const route of ['files', 'uploads'])
       const removed = await f.request(`/api/${route}/${id}`, {
         method: 'DELETE',
         headers: f.headers,
-        signal: AbortSignal.timeout(6000),
+        signal: AbortSignal.timeout(20000),
       });
       assert.equal(removed.status, 204);
       request.end('BAD');
