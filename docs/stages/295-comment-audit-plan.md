@@ -1,6 +1,6 @@
 # 295: Comment audit, plan and integration
 
-- Status: completed, pending independent review
+- Status: completed
 - Started: 2026-12-06 (Asia/Kuala_Lumpur)
 - Coordinator thread: T3 Code, Claude session `fac95a32-3450-41d6-a11c-4104fb18330a`
 - Provider/model/effort: coordinator Claude `claude-opus-5-5`; effort not set by the owner, unverified
@@ -40,7 +40,7 @@ The starting counts come from a throwaway inventory (TypeScript 5.9's comment ra
 - **Comments.** The four area stages deleted every comment except eight kept ones. See [296](296-comment-audit-server-cli.md), [297](297-comment-audit-scripts-ops.md), [298](298-comment-audit-web.md) and [299](299-comment-audit-design.md).
 - **Lint rule.** `scripts/check-comments.mjs`, with its tests in `scripts/check-comments.test.mjs` and the baseline in `scripts/comment-baseline.json`. `npm run lint:comments` runs the tests and the check, and `npm run check` (and so CI) runs it first.
   - Exempt: GitHub Actions version pins and `// @vitest-environment`, the only tool directives in the tree.
-  - Only whole-line comments count in systemd units (`#` or `;`), the sudoers rule and ignore files (`#`), as those formats define. Env files count whole-line `#` and `;` (systemd's `EnvironmentFile`) and trailing `#` after whitespace (Node's `--env-file`). YAML counts any `#` after whitespace, without tracking quotes, so a quoted `#` is a loud false positive. Shell scripts count `#` outside quotes and heredocs; a quote or heredoc left open fails the check instead of hiding later comments. A `@vitest-environment` directive is exempt only on a file's first line.
+  - Only whole-line comments count in systemd units (`#` or `;`), the sudoers rule and ignore files (`#`), as those formats define. Env files count whole-line `;` (systemd's `EnvironmentFile`) and any `#` outside quotes (Node's `--env-file`). YAML counts any `#` after whitespace, without tracking quotes, so a quoted `#` is a loud false positive. Shell scripts count `#` outside quotes and heredocs; a quote or heredoc left open fails the check instead of hiding later comments. A `@vitest-environment` directive is exempt only on a file's first line.
 - **ADRs.**
   - New: [0007](../adr/0007-sandboxed-hover-previews.md) Hover preview sandbox, [0008](../adr/0008-root-deploy-helper-distrusts-its-caller.md) root deploy helper, [0009](../adr/0009-startup-errors-never-echo-config-values.md) startup errors, [0010](../adr/0010-deferred-delete-flushes-on-page-close.md) deferred delete on close, [0011](../adr/0011-koi-motion-is-the-owners-switch.md) koi motion, [0012](../adr/0012-brand-mark-is-baked-data.md) brand mark, [0013](../adr/0013-two-typefaces-figures-in-mono.md) typefaces, [0014](../adr/0014-browser-behaviour-the-dashboard-relies-on.md) browser behaviour and [0015](../adr/0015-shell-and-os-behaviour-the-scripts-rely-on.md) shell and OS behaviour.
   - Amended: [0002](../adr/0002-tus-resumable-uploads.md) now says tus's `expiration` extension is left out on purpose.

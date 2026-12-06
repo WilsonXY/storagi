@@ -124,11 +124,13 @@ function heredocEnd(path, src, i, [, strip, , word]) {
 
 function scanHash(path, src, found, mode) {
   const shell = mode === 'shell';
+  const quoted = shell || mode === 'env';
   const marks = mode === 'unit' || mode === 'env' ? '#;' : '#';
-  const after = { shell: /[ \t;&|()]/, yaml: /[ \t]/, env: /[ \t]/ }[mode];
+  const after = { shell: /[ \t;&|()]/, yaml: /[ \t]/, env: /./ }[mode];
   let quote = '';
   let lineStart = true;
   let heredoc = null;
+  let arithmetic = 0;
   for (let i = 0; i < src.length; i++) {
     const c = src[i];
     if (quote) {
@@ -144,17 +146,21 @@ function scanHash(path, src, found, mode) {
       if (!(i === 0 && src[1] === '!') && !pin) found.push(i);
       i = eol - 1;
       continue;
-    } else if (shell && c === '\\' && src[i + 1] !== '\n') i++;
-    else if (shell && c === '$' && src[i + 1] === "'") ((quote = '$'), i++);
-    else if (shell && (c === "'" || c === '"')) quote = c;
+    } else if (shell && c === '\\') {
+      if (src[i + 1] !== '\n' || heredoc) i++;
+    } else if (shell && c === '$' && src[i + 1] === "'") ((quote = '$'), i++);
+    else if (quoted && (c === "'" || c === '"')) quote = c;
+    else if (shell && src.startsWith('((', i)) (arithmetic++, i++);
+    else if (shell && arithmetic && src.startsWith('))', i))
+      (arithmetic--, i++);
     else if (
       shell &&
+      !arithmetic &&
       src.startsWith('<<', i) &&
       !/[<]/.test(src[i - 1] + src[i + 2])
     ) {
       heredoc =
-        /^<<(-?)[ \t]*(?:\\|(['"]?))([A-Za-z_][\w.-]*)\2/.exec(src.slice(i)) ??
-        heredoc;
+        /^<<(-?)[ \t]*(?:\\|(['"]?))([\w.-]+)\2/.exec(src.slice(i)) ?? heredoc;
     }
     if (c === '\n' && heredoc) {
       i = heredocEnd(path, src, i, heredoc);

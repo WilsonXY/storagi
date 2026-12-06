@@ -1,6 +1,6 @@
 # 300: Comment audit, independent reviews
 
-- Status: in progress
+- Status: completed, PASS (all three reviewers in round 3)
 - Started: 2026-12-06 (Asia/Kuala_Lumpur)
 - Coordinator thread: see [stage 295](295-comment-audit-plan.md); the coordinator writes this record from the reviewers' reports and evidence it checked
 - Workspace/branch: `t3/audit-delete-comments`
@@ -8,12 +8,12 @@
 
 ## Reviewers
 
-| Reviewer    | Requested                       | Confirmed from the session log                                    | Result                               |
-| ----------- | ------------------------------- | ----------------------------------------------------------------- | ------------------------------------ |
-| Claude      | `claude-opus-5-5`, effort high  | `claude-opus-5-5`, `effort: high` on every turn of the review log | PASS; re-check PASS with 2 new items |
-| Codex       | `gpt-6.2-sol`, high             | —                                                                 | Unavailable: model not offered       |
-| Antigravity | `gemini-4-neon`, high           | `gemini-4-neon-high`, brain `c89be53a…`                           | FAIL; re-check FAIL on 1 new item    |
-| OpenCode    | `deepseek-v4.1-flash-free`, max | provider `opencode`, variant `max`, session `ses_db74f57c…`       | PASS; re-check PASS with new items   |
+| Reviewer    | Requested                       | Confirmed from the session log                                    | Result                                                 |
+| ----------- | ------------------------------- | ----------------------------------------------------------------- | ------------------------------------------------------ |
+| Claude      | `claude-opus-5-5`, effort high  | `claude-opus-5-5`, `effort: high` on every turn of the review log | Round 1 PASS; rounds 2 and 3 PASS with suggestions     |
+| Codex       | `gpt-6.2-sol`, high             | —                                                                 | Unavailable: model not offered                         |
+| Antigravity | `gemini-4-neon`, high           | `gemini-4-neon-high`, brain `c89be53a…`                           | Round 1 FAIL; round 2 FAIL (items 17-18); round 3 PASS |
+| OpenCode    | `deepseek-v4.1-flash-free`, max | provider `opencode`, variant `max`, session `ses_db74f57c…`       | Round 1 PASS; rounds 2 and 3 PASS with suggestions     |
 
 - **Codex.** T3's Codex provider offered only `gpt-6-luna` and `gpt-5.6-luna`; the first attempt timed out on the provider status check, and the second was refused with "Model gpt-6.2-sol is not advertised". The routing has no fallback for it, so it is skipped.
 - **First attempts.** The first Opus run hit the account's rate limit and the first OpenCode run lost its event stream. Neither produced a review or changed anything; both were rerun from scratch.
@@ -46,21 +46,29 @@ Fix commit: `7a2855f`.
 
 All three reviewers confirmed every round 1 finding resolved (Antigravity accepted 13 and 14). New items:
 
-| #   | Reviewer(s)                            | Finding                                                                                                                           | Verdict                                                                                                                        |
-| --- | -------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------ |
-| 17  | Opus, OpenCode, Antigravity (blocking) | Round 1's heredoc code took `$((1 << 2))` and `<<<word` for heredocs, and a heredoc that never ended hid the rest of the file     | Fixed in `3c73fa3`: not after or before another `<`, the delimiter must start with a letter, and an unterminated heredoc fails |
-| 18  | Opus, OpenCode, Antigravity (blocking) | The plan's sentence on env and YAML comments no longer matched the code; env files had stopped counting inline `#`                | Fixed in `3c73fa3`: env files count inline `#` (Node's `--env-file`) and whole-line `;`; the plan matches                      |
-| 19  | OpenCode, Antigravity                  | `<<\EOF` heredocs and `\` line continuations before a comment                                                                     | Fixed in `e37276a`                                                                                                             |
-| 20  | Antigravity                            | `for await (...) /re/`; the unclosed `$'` message                                                                                 | Fixed in `e37276a`                                                                                                             |
-| 21  | OpenCode                               | A quoted `#` in YAML now counts as a comment                                                                                      | Declined: a loud false positive, documented in stage 295; no tracked YAML has it                                               |
-| 22  | OpenCode                               | Stage 298 still said the contrast notes "are listed as Decision Records"; the README's Dependabot sentence covered all ecosystems | Fixed                                                                                                                          |
-| 23  | Opus, OpenCode, Antigravity            | Stage 295 linked this record before it existed                                                                                    | Fixed: this record                                                                                                             |
+| #   | Reviewer(s)                            | Finding                                                                                                                           | Verdict                                                                                                                                                           |
+| --- | -------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 17  | Opus, OpenCode, Antigravity (blocking) | Round 1's heredoc code took `$((1 << 2))` and `<<<word` for heredocs, and a heredoc that never ended hid the rest of the file     | Fixed in `3c73fa3`: not after or before another `<`, and an unterminated heredoc fails; round 3 replaced the letter-first delimiter rule with arithmetic tracking |
+| 18  | Opus, OpenCode, Antigravity (blocking) | The plan's sentence on env and YAML comments no longer matched the code; env files had stopped counting inline `#`                | Fixed in `3c73fa3`: env files count inline `#` again; round 3 aligned them with Node's `--env-file`                                                               |
+| 19  | OpenCode, Antigravity                  | `<<\EOF` heredocs and `\` line continuations before a comment                                                                     | Fixed in `e37276a`                                                                                                                                                |
+| 20  | Antigravity                            | `for await (...) /re/`; the unclosed `$'` message                                                                                 | Fixed in `e37276a`                                                                                                                                                |
+| 21  | OpenCode                               | A quoted `#` in YAML now counts as a comment                                                                                      | Declined: a loud false positive, documented in stage 295; no tracked YAML has it                                                                                  |
+| 22  | OpenCode                               | Stage 298 still said the contrast notes "are listed as Decision Records"; the README's Dependabot sentence covered all ecosystems | Fixed                                                                                                                                                             |
+| 23  | Opus, OpenCode, Antigravity            | Stage 295 linked this record before it existed                                                                                    | Fixed: this record                                                                                                                                                |
 
-Each scanner fix has a test, and reverting each fix makes a test fail. The scanner still agrees with TypeScript 5.9 on all 708 comments at `8ae8e88`.
+Each scanner fix has a test; reverting each fix made a test fail, except the same-line heredoc delimiter, which got its test in round 3. The scanner still agrees with TypeScript 5.9 on all 708 comments at `8ae8e88`.
 
-## Round 3
+## Round 3 (re-checked 1fa6832): all PASS
 
-In progress.
+All three reviewers confirmed items 17-23 resolved and accepted the decline of 21. Their remaining suggestions were applied afterwards in the final commit, each with a test that fails when the fix is reverted. Round 3 was the last review round the review rules allow, so these were not re-reviewed:
+
+| #   | Reviewer(s)           | Suggestion                                                                                                       | Change                                                                                                                       |
+| --- | --------------------- | ---------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------- |
+| 24  | Opus                  | A heredoc operator on a line ending in `\` started the heredoc one line early, hiding a comment on the next line | A `\` before a newline joins the lines while a heredoc is pending                                                            |
+| 25  | Antigravity, OpenCode | `$((a << b))` was still read as a heredoc                                                                        | `((...))` and `$((...))` arithmetic is tracked, and no heredoc starts inside it. Digit-first delimiters (`<<123`) work again |
+| 26  | Opus, OpenCode        | Node's `--env-file` treats any unquoted `#` as a comment, and a quoted `#` as text                               | Env files track quotes and count any `#` outside them, plus whole-line `;` (systemd)                                         |
+| 27  | Opus, OpenCode        | The same-line heredoc delimiter rule had no test                                                                 | Tested                                                                                                                       |
+| 28  | Antigravity           | This record's reviewer table did not match its rounds                                                            | Fixed                                                                                                                        |
 
 ## Repository checks
 

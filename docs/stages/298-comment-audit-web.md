@@ -1,6 +1,6 @@
 # 298: Comment audit, web
 
-- Status: completed (uncommitted; the coordinator integrates and commits)
+- Status: completed (committed by the coordinator)
 - Started / completed: 2026-12-06 (Asia/Kuala_Lumpur)
 - Coordinator thread: see stage 295
 - Agent/task: Claude Code subagent `a61463928aa302226` ("Comment audit web")

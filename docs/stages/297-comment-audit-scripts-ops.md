@@ -1,6 +1,6 @@
 # 297: Comment audit, scripts and operations files
 
-- Status: completed (uncommitted; the coordinator integrates and commits)
+- Status: completed (committed by the coordinator)
 - Started / completed: 2026-12-06 (Asia/Kuala_Lumpur)
 - Coordinator thread: see stage 295
 - Agent/task: Claude Code subagent `a0c42ff700141b6d5` ("Comment audit scripts+ops"), delegated by the stage 295 coordinator

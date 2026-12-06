@@ -1,6 +1,6 @@
 # 299: Comment audit, design explorations
 
-- Status: completed (uncommitted, handed to the coordinator)
+- Status: completed (committed by the coordinator)
 - Started / completed: 2026-12-06 (Asia/Kuala_Lumpur)
 - Coordinator thread: see stage 295
 - Agent/task: Claude Code subagent `ac666326920edf7c0` ("Comment audit design explorations")

@@ -39,8 +39,16 @@ test('a quote left open in a shell script fails instead of hiding later comments
     /heredoc EOF never ends/,
   );
   assert.deepEqual(
-    findComments('c.sh', 'x=$((1 << 2))\ncat <<<word\n# three\n'),
+    findComments('c.sh', 'x=$((a << b))\ncat <<<word\n# three\nb\n'),
     [3],
+  );
+  assert.deepEqual(
+    findComments('f.sh', 'cat <<123\n# body\n123\nx <<\nfoo # five\n'),
+    [5],
+  );
+  assert.deepEqual(
+    findComments('g.sh', 'cat <<EOF \\\n| grep x # two\n# body\nEOF\n'),
+    [2],
   );
   assert.throws(() => findComments('d.sh', "x=$'open\n"), /unclosed \$'/);
   assert.deepEqual(
@@ -69,8 +77,11 @@ test('shell comments skip shebangs, quotes and parameter lengths; units count wh
     [1, 3],
   );
   assert.deepEqual(
-    findComments('server/.env.example', `; one\nA=b # two\n`),
-    [1, 2],
+    findComments(
+      'server/.env.example',
+      `; one\nA=b # two\nB="x # y"\nC=c#four\n`,
+    ),
+    [1, 2, 4],
   );
   assert.deepEqual(
     findComments('x.yml', `name: Owner's check\nrun: x # two\n`),
