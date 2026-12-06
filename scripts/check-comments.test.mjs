@@ -30,6 +30,14 @@ test('a quote left open in a shell script fails instead of hiding later comments
     /unclosed '/,
   );
   assert.throws(() => findComments('a.tsx', 'x'), /JSX is not supported/);
+  assert.throws(
+    () => findComments('b.sh', 'cat <<EOF\nx\n'),
+    /heredoc EOF never ends/,
+  );
+  assert.deepEqual(
+    findComments('c.sh', 'x=$((1 << 2))\ncat <<<word\n# three\n'),
+    [3],
+  );
 });
 
 test('finds CSS and HTML comments, including embedded scripts and styles', () => {
@@ -52,8 +60,8 @@ test('shell comments skip shebangs, quotes and parameter lengths; units count wh
     [1, 3],
   );
   assert.deepEqual(
-    findComments('server/.env.example', `; one\nA=b # value\n`),
-    [1],
+    findComments('server/.env.example', `; one\nA=b # two\n`),
+    [1, 2],
   );
   assert.deepEqual(
     findComments('x.yml', `name: Owner's check\nrun: x # two\n`),

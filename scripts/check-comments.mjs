@@ -108,20 +108,22 @@ function scanHtml(src, found) {
   }
 }
 
-function heredocEnd(src, i, [, strip, , word]) {
+function heredocEnd(path, src, i, [, strip, , word]) {
   for (let p = i + 1; p <= src.length;) {
     const eol = src.indexOf('\n', p) < 0 ? src.length : src.indexOf('\n', p);
     const line = src.slice(p, eol);
     if ((strip ? line.replace(/^\t+/, '') : line) === word) return eol - 1;
     p = eol + 1;
   }
-  return src.length;
+  throw new Error(
+    `${path}: heredoc ${word} never ends; cannot count its comments`,
+  );
 }
 
 function scanHash(path, src, found, mode) {
   const shell = mode === 'shell';
-  const marks = mode === 'unit' ? '#;' : '#';
-  const after = { shell: /[ \t;&|()]/, yaml: /[ \t]/ }[mode];
+  const marks = mode === 'unit' || mode === 'env' ? '#;' : '#';
+  const after = { shell: /[ \t;&|()]/, yaml: /[ \t]/, env: /[ \t]/ }[mode];
   let quote = '';
   let lineStart = true;
   let heredoc = null;
@@ -143,11 +145,16 @@ function scanHash(path, src, found, mode) {
     } else if (shell && c === '\\') i++;
     else if (shell && c === '$' && src[i + 1] === "'") ((quote = '$'), i++);
     else if (shell && (c === "'" || c === '"')) quote = c;
-    else if (shell && src.startsWith('<<', i) && src[i + 2] !== '<') {
-      heredoc = /^<<(-?)\s*(['"]?)([\w.-]+)\2/.exec(src.slice(i)) ?? heredoc;
+    else if (
+      shell &&
+      src.startsWith('<<', i) &&
+      !/[<]/.test(src[i - 1] + src[i + 2])
+    ) {
+      heredoc =
+        /^<<(-?)\s*(['"]?)([A-Za-z_][\w.-]*)\2/.exec(src.slice(i)) ?? heredoc;
     }
     if (c === '\n' && heredoc) {
-      i = heredocEnd(src, i, heredoc);
+      i = heredocEnd(path, src, i, heredoc);
       heredoc = null;
     }
     if (c === '\n') lineStart = true;
@@ -170,8 +177,9 @@ export function findComments(path, src) {
   else if (/\.sh$|^\.githooks\//.test(path) || /^#!.*\b(ba)?sh\b/.test(src))
     scanHash(path, src, found, 'shell');
   else if (/\.ya?ml$/.test(path)) scanHash(path, src, found, 'yaml');
-  else if (/\.(service|timer|socket|mount|path)$|(^|\/)\.env/.test(path))
+  else if (/\.(service|timer|socket|mount|path)$/.test(path))
     scanHash(path, src, found, 'unit');
+  else if (/(^|\/)\.env/.test(path)) scanHash(path, src, found, 'env');
   else scanHash(path, src, found, 'line');
   return found
     .filter((at) => at !== 0 || !DIRECTIVE.test(src.split('\n', 1)[0]))
