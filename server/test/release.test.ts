@@ -39,12 +39,10 @@ test('the CLI package is public, streamed with its headers, and nothing else und
       );
     for (const route of ['/cli/', '/cli/storagi', '/cli/storagi.tgz/x'])
       assert.equal((await f.request(route)).status, 404, route);
-    // A session or token is not needed, and neither is ignored by being sent.
     assert.equal(
       (await f.request('/cli/storagi.tgz', { headers: f.headers })).status,
       200,
     );
-    // The same cross-site rules as other public routes.
     for (const headers of [
       { 'sec-fetch-site': 'cross-site' },
       { origin: 'https://evil.example' },
@@ -69,7 +67,6 @@ test('without a packed CLI (development) the package route is 404', async () => 
   } finally {
     await f.close();
   }
-  // A directory in its place is not a package either.
   const g = await fixture(100, { 'cli/storagi.tgz/x': 'not a file' });
   try {
     assert.equal((await g.request('/cli/storagi.tgz')).status, 404);
@@ -109,7 +106,6 @@ test('Storagi-Version is on bearer and pairing responses only', async () => {
       assert.equal(r.status, status, route);
       assert.equal(version(r), '1.4.0', `${route} ${status}`);
     }
-    // Owner, unauthenticated and public responses never carry it.
     for (const [route, headers] of [
       ['/api/files', f.headers],
       ['/api/session', f.headers],

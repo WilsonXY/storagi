@@ -40,7 +40,6 @@ async function shelf(t: TestContext) {
     transfers.create(
       new Upload({ id, size, offset: 0, metadata: { filename: id } }),
     );
-  // A completed upload of `size` bytes.
   const done = async (id: string, size: number) => {
     await create(id, size);
     await writeFile(path.join(storage.filesDir, id), 'x'.repeat(size));
@@ -104,7 +103,6 @@ test('recovery drops broken and expired copies, completes full partials no later
   await writeFile(path.join(storage.filesDir, 'oversized'), 'abc');
   await create('full', 3);
   await writeFile(path.join(storage.filesDir, 'full'), 'abc');
-  // A clock skewed ahead of the shelf's must not date the completion in the future.
   const ahead = (clock.now + 60000) / 1000;
   await utimes(path.join(storage.filesDir, 'full'), ahead, ahead);
   await create('resumable', 5);
@@ -174,7 +172,6 @@ test('a file whose deadline moved while Cleanup waited for its lock survives', a
   let pass: Promise<void> | undefined;
   await locks.with('kept', async () => {
     pass = lifecycle.cleanup();
-    // A write under the lock refreshes the deadline before Cleanup can look again.
     storage.db
       .prepare('UPDATE files SET expiresAt=? WHERE id=?')
       .run(clock.now + DAY, 'kept');

@@ -5,7 +5,6 @@ import { createReadStream } from 'node:fs';
 import { pipeline } from 'node:stream/promises';
 import type http from 'node:http';
 import { HttpError } from './storage.js';
-// Locate the package in both source (tsx) and compiled dist/src layouts.
 const packageDir = fileURLToPath(
   new URL(
     import.meta.url.includes('/dist/src/') ? '../../' : '../',
@@ -13,7 +12,6 @@ const packageDir = fileURLToPath(
   ),
 );
 export const defaultWebDir = path.resolve(packageDir, '../web/dist');
-// The release root: BUILD_MANIFEST and cli/storagi.tgz, both written by scripts/deploy.sh.
 export const defaultReleaseDir = path.resolve(packageDir, '..');
 export async function serveShell(
   req: http.IncomingMessage,

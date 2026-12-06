@@ -48,7 +48,6 @@ test('reads send no CSRF token; writes send it, with JSON for a body', async () 
   expect(fetch.mock.calls.at(-1)![1]!.headers).toEqual({
     'X-CSRF-Token': 'token',
   });
-  // A caller's headers never replace the token or the JSON type.
   const signal = new AbortController().signal;
   await request('/api/texts', {
     method: 'POST',
@@ -60,7 +59,6 @@ test('reads send no CSRF token; writes send it, with JSON for a body', async () 
     headers: { 'X-CSRF-Token': 'token', 'Content-Type': 'application/json' },
     signal,
   });
-  // The same rule the server uses, so tus HEAD requests go without it.
   expect(['GET', 'head', 'OPTIONS'].map(needsCsrf)).toEqual([
     false,
     false,
@@ -131,7 +129,6 @@ test('no answer and server failures are offline; a full shelf (507) is not', asy
     status: 507,
   });
   expect(onOffline).not.toHaveBeenCalled();
-  // A JSON null body (from a proxy, say) still gives the status.
   ({ request } = setup(() => Response.json(null, { status: 502 })));
   expect(await failure(request('/api/files'))).toMatchObject({
     message: 'The host could not complete that request. Please try again.',

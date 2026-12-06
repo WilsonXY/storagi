@@ -1,5 +1,4 @@
 import type { Request } from './request';
-// The Settings retention picker: its duration menu, the save with the 409 deleteCount confirmation, and the saving and saved states.
 export function createRetentionSetting(
   root: HTMLElement,
   request: Request,
@@ -8,11 +7,8 @@ export function createRetentionSetting(
     onSaved,
     visible,
   }: {
-    // The saved policy from the latest listing; undefined until the first one loads.
     current: () => number | undefined;
-    // After a successful save: record the new policy and refresh the listing.
     onSaved: (days: number) => Promise<void>;
-    // Whether Settings is on screen, for the short saved cue.
     visible: () => boolean;
   },
 ) {
@@ -231,9 +227,7 @@ export function createRetentionSetting(
     void saveRetention(days, count);
   });
   return {
-    // Whether a key event's target is the picker, so the dashboard's shortcuts leave it alone.
     owns: (target: Node) => retentionPicker.contains(target),
-    // While the menu is open it takes every key, and Escape closes it. Returns whether it took this one.
     takesKey(e: KeyboardEvent) {
       if (retentionOptions.hidden) return false;
       if (e.key === 'Escape') {
@@ -243,7 +237,6 @@ export function createRetentionSetting(
       return true;
     },
     saving: () => retentionSaving,
-    // A listing replaced the saved policy (`previous` was the one before it): the draft follows it unless it differed from the old one.
     listed(previous: number | undefined) {
       const retentionChanged =
         previous !== undefined && Number(retentionDays.value) !== previous;
@@ -251,7 +244,6 @@ export function createRetentionSetting(
         retentionDays.value = String(current() ?? 30);
       renderRetention();
     },
-    // Opening Settings discards the draft and any confirmation for the saved policy.
     reset() {
       retentionDays.value = String(current() ?? 30);
       retentionProposal = undefined;

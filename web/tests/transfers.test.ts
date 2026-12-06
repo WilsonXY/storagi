@@ -224,7 +224,6 @@ function transfer(
         items: entries.map(([file, entry]) => ({
           kind: 'file',
           getAsFile: () => file,
-          // undefined entry: a browser without the entry API
           ...(entry && { webkitGetAsEntry: () => entry }),
         })),
       },
@@ -260,7 +259,6 @@ test('without the entry API a drop still uploads its files', async () => {
   await tick();
   expect(mocks.uploads.map((upload) => upload.file)).toEqual([zip]);
 });
-// jsdom has no modal dialogs: open and close by the attribute. Like a browser, close fires its event a task later.
 HTMLDialogElement.prototype.showModal = function () {
   this.open = true;
 };
@@ -315,7 +313,6 @@ test('cancelling or dismissing a paste uploads nothing; a second paste joins the
   press('#paste-cancel');
   await tick();
   expect(confirmBox().open).toBe(false);
-  // Escape closes a modal dialog without a button.
   paste([a, { isDirectory: false }]);
   await tick();
   expect(listed()).toEqual(['a.png1 B']);
@@ -347,7 +344,6 @@ test('a clipboard with text and a file pastes text into a field, and offers the 
   await tick();
   expect(typed.defaultPrevented).toBe(false);
   expect(confirmBox().open).toBe(false);
-  // A checkbox can't take text, so the file is offered.
   const checkbox = document.createElement('input');
   checkbox.type = 'checkbox';
   document.body.append(checkbox);

@@ -58,7 +58,6 @@ test('flush sends every delete still in its grace at once, ending the grace', as
   const seen: unknown[] = [];
   const { deletes, remove, tick, render } = setup(
     vi.fn((id: string) => {
-      // Deleting is already shown when each DELETE starts, and Undo is gone.
       seen.push([id, deletes.get(id)?.state, render.mock.calls.length]);
       return new Promise<void>(() => {});
     }),
@@ -212,7 +211,6 @@ test('a DELETE that throws at once, or rejects with nothing, still counts as a f
 
 test('a list torn down by its own render or done sends no DELETE and renders no more', async () => {
   const remove = vi.fn(async (_id: string) => {});
-  // Showing Deleting is what tears this list down.
   const deletes = deleteQueue({
     remove,
     render: () => {
@@ -241,7 +239,7 @@ test('a bulk batch ending its grace does not re-render its hidden rows', async (
   const { deletes, render } = setup();
   deletes.queue(['a', 'b'], { bulk: true });
   await vi.advanceTimersByTimeAsync(4000);
-  expect(render).toHaveBeenCalledOnce(); // only when the batch ends
+  expect(render).toHaveBeenCalledOnce();
 });
 
 test('after destroy nothing can be confirmed or queued', () => {

@@ -7,7 +7,6 @@ import { once } from 'node:events';
 import { createApp, type AppOptions } from '../src/app.js';
 import { identity } from './helpers.js';
 import type { Config } from '../src/config.js';
-// `release` writes files into the release root first, e.g. BUILD_MANIFEST or cli/storagi.tgz.
 export async function fixture(
   budgetBytes = 100,
   release: Record<string, string | Buffer> = {},

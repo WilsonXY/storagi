@@ -1,4 +1,3 @@
-// IEC units and labels from the approved prototype; dates always use the browser's zone.
 export type DateValue = Date | string | number;
 const DAY = 86_400_000;
 export function bytes(value: number, digits = 1) {
@@ -27,7 +26,6 @@ export const finishAt = (seconds: number, now = Date.now) =>
   Number.isFinite(seconds) && seconds >= 0
     ? clock(now() + seconds * 1000)
     : '—';
-// Compare calendar dates, rather than elapsed 24-hour periods (DST days vary in length).
 export function localDay(value: DateValue) {
   const d = new Date(value);
   return Date.UTC(d.getFullYear(), d.getMonth(), d.getDate()) / DAY;
@@ -46,7 +44,6 @@ export const daysLeft = (
   now: DateValue = Date.now(),
 ) =>
   Math.max(0, Math.floor((+new Date(file.expiresAt) - +new Date(now)) / DAY));
-/** [name without extension, lowercase extension or ''] */
 export function splitName(name: string): [string, string] {
   const m = /^(.+)\.([a-z0-9]{1,10})$/i.exec(name);
   return m ? [m[1], m[2].toLowerCase()] : [name, ''];

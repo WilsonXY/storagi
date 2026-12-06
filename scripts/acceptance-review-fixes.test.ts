@@ -1,5 +1,3 @@
-// Independent scaled HTTP/lifecycle acceptance. No production helpers or auth bypass.
-// Run sequentially after final handoff: server/node_modules/.bin/tsx --test scripts/acceptance-review-fixes.test.ts
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import http from 'node:http';

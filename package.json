@@ -12,10 +12,11 @@
     "test": "npm test --prefix server && npm test --prefix web && npm test --prefix cli",
     "typecheck": "npm run typecheck --prefix server && npm run typecheck --prefix web && npm run typecheck --prefix cli",
     "build": "npm run build --prefix server && npm run build --prefix web && npm run build --prefix cli",
-    "check": "npm test && npm run test:acceptance && npm run test:deploy && npm run typecheck && npm run build",
+    "check": "npm run lint:comments && npm test && npm run test:acceptance && npm run test:deploy && npm run typecheck && npm run build",
     "start": "npm start --prefix server",
     "test:acceptance": "server/node_modules/.bin/tsx --test scripts/acceptance-api.test.ts scripts/acceptance-review-fixes.test.ts",
-    "test:deploy": "server/node_modules/.bin/tsx --test scripts/deploy.test.ts scripts/autodeploy.test.ts"
+    "test:deploy": "server/node_modules/.bin/tsx --test scripts/deploy.test.ts scripts/autodeploy.test.ts",
+    "lint:comments": "node --test scripts/check-comments.test.mjs && node scripts/check-comments.mjs"
   },
   "devDependencies": {
     "prettier": "3.9.10"

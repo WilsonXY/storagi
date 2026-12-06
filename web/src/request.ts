@@ -1,23 +1,19 @@
-// The dashboard's rules for talking to the server: CSRF, session expiry, offline and error messages.
-// tus-js-client makes its own HTTP calls but uses the same three rules below.
 export const CSRF_HEADER = 'X-CSRF-Token';
-// The server checks the CSRF token on every method that can change something.
 export const needsCsrf = (method: string) =>
   !['GET', 'HEAD', 'OPTIONS'].includes(method.toUpperCase());
 export const sessionExpired = (status: number) =>
   status === 401 || status === 403;
-// 0 is no answer at all. 507 is a full shelf, which only uploads can hit, so it is not an outage.
 export const offline = (status = 0) =>
   !status || (status >= 500 && status !== 507);
 
 export type RequestOptions = {
   method?: string;
-  body?: unknown; // sent as JSON
+  body?: unknown;
   headers?: Record<string, string>;
   signal?: AbortSignal;
-  gone?: string; // the message for 404/410, when the caller shows one
-  notModified?: boolean; // a conditional GET may answer 304
-  listing?: boolean; // the shared refresh reports recovery itself, once the body is read too
+  gone?: string;
+  notModified?: boolean;
+  listing?: boolean;
 };
 export type Request = (
   path: string,
@@ -29,7 +25,6 @@ export function createRequest(config: {
   csrf: () => string;
   onLocked: () => void;
   onOffline: (offline: boolean) => void;
-  // Requests sent while the page closes use keepalive so they outlive it.
   keepalive: () => boolean;
 }): Request {
   return async (path, options = {}) => {

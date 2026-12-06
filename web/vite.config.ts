@@ -4,7 +4,6 @@ export default defineConfig({
   build: { assetsInlineLimit: 0 },
   server: {
     host: '127.0.0.1',
-    // The dashboard imports the server's HTTP contract (shared types and constants).
     fs: {
       allow: [
         fileURLToPath(new URL('.', import.meta.url)),

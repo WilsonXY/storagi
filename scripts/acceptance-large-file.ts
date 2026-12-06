@@ -1,6 +1,4 @@
-// Optional/manual, never routine CI. Real local service/storage; synthetic signed identity.
 // TMPDIR=~/.cache/storagi/tmp server/node_modules/.bin/tsx --test scripts/acceptance-large-file.ts
-// Generates one 8 MiB chunk at a time; stores only the service's 2 GiB + 1 byte copy.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import http from 'node:http';
@@ -200,7 +198,6 @@ test(
       assert.equal(Number(download.headers.get('content-length')), totalBytes);
       const receivedHash = createHash('sha256');
       let nextProgress = 256 * 1024 ** 2;
-      // Consume the response stream directly: no full response buffer or second disk copy.
       for await (const data of download.body!) {
         receivedHash.update(data);
         downloadedBytes += data.length;

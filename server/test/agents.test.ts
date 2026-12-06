@@ -98,14 +98,12 @@ test('approve creates the agent at once for the token issued at start', async ()
     const pending = await poll();
     assert.equal(pending.status, 202);
     assert.deepEqual(await pending.json(), { status: 'pending' });
-    // A token whose pairing is not approved yet opens nothing.
     const early = await f.request('/api/files', {
       headers: bearer(started.token),
     });
     assert.equal(early.status, 401);
     assert.equal(early.headers.get('www-authenticate'), 'Bearer');
 
-    // Owner-only steps: no session, no CSRF, and cross-site requests fail.
     const code = ' ' + started.userCode.toLowerCase().replace('-', ' - ');
     assert.equal(
       (await post(f, '/api/agent/pairings/lookup', { userCode: code })).status,
@@ -154,7 +152,6 @@ test('approve creates the agent at once for the token issued at start', async ()
       name: 'Desk agent',
       scopes: ALL,
     });
-    // The agent is connected before the CLI polls again; the pairing is gone.
     const [listed] = await agents(f);
     assert.match(listed.id, /^[a-f0-9-]{36}$/);
     assert.deepEqual(listed, {
@@ -178,7 +175,6 @@ test('approve creates the agent at once for the token issued at start', async ()
         ).status,
         404,
       );
-    // Polls report the agent, repeatedly, without the token.
     for (let i = 0; i < 2; i++) {
       const polled = await poll();
       assert.equal(polled.status, 200);
@@ -191,7 +187,6 @@ test('approve creates the agent at once for the token issued at start', async ()
         },
       });
     }
-    // The token is stored only as a hash.
     const stored = JSON.stringify(
       f.app.storage.db.prepare('SELECT * FROM agent_tokens').all(),
     );
@@ -369,7 +364,6 @@ test('a full pairing table pushes out the oldest; twenty agents at most', async 
         f.now(),
         f.now() + DAY,
       );
-    // An expired token does not count.
     insert.run('old', crypto.randomUUID(), 'old', 'files:read', 0, f.now());
     await pair(f, 'twentieth');
     const last = await start(f, 'twenty-first');
@@ -396,7 +390,6 @@ test('bearer tokens reach only their scoped routes, with uploads and source reco
     const auth = bearer(token);
     const tus = { ...auth, 'tus-resumable': '1.0.0' };
 
-    // No CSRF token or Origin is needed; tus creation, PATCH, HEAD and OPTIONS work.
     assert.equal(
       (await f.request('/api/uploads', { method: 'OPTIONS', headers: tus }))
         .status,
@@ -464,7 +457,6 @@ test('bearer tokens reach only their scoped routes, with uploads and source reco
       [null, 'Desk agent'],
     );
 
-    // Everything else is refused, including deletion, tus termination and management.
     const textId = f.app.storage.texts()[0].id;
     for (const [method, url, extra] of [
       ['DELETE', `/api/files/${id}`],
@@ -497,7 +489,6 @@ test('bearer tokens reach only their scoped routes, with uploads and source reco
     assert.equal(f.app.storage.retentionDays(), 30);
     assert.equal((await agents(f)).length, 1);
 
-    // Cross-site and foreign-origin checks still apply to bearer requests.
     for (const extra of [
       { 'sec-fetch-site': 'cross-site' },
       { origin: 'https://evil.example' },
@@ -588,7 +579,6 @@ test('a cookie with a bearer token is 400; bad, expired or disconnected tokens a
       assert.equal(response.headers.get('www-authenticate'), 'Bearer');
     }
 
-    // A disconnect while a PATCH waits for the tus lock: the lock re-checks the token.
     const tus = { ...bearer(token), 'tus-resumable': '1.0.0' };
     const created = await f.request('/api/uploads', {
       method: 'POST',

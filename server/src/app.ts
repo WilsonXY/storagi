@@ -30,7 +30,6 @@ export type AppOptions = {
   freeBytes?: () => number;
   webDir?: string;
   releaseDir?: string;
-  // Runs `task` every `ms` until the returned stop is called; tests pass their own to drive Cleanup by hand.
   schedule?: (task: () => void, ms: number) => () => void;
 };
 function every(task: () => void, ms: number) {
@@ -112,8 +111,6 @@ function readJSON(
     req.once('aborted', aborted);
   });
 }
-// Hover previews: ffmpeg re-encodes the stored file (passed as fd 3, so a file deleted meanwhile still reads) into a small copy.
-// Only local file input and these demuxers are allowed, so a stored playlist cannot make ffmpeg read anything else.
 const previewArgs = {
   image: [
     '-frames:v',
@@ -147,7 +144,6 @@ const previewArgs = {
     'mp4',
   ],
 };
-// ponytail: one global cap; two leaves room for a cancelled hover whose ffmpeg is still being killed.
 let transcoding = 0;
 function preview(
   fd: number,
@@ -198,8 +194,6 @@ function preview(
     });
   });
 }
-// Who may call a route: anyone ('public', credentials ignored), anyone sending no credentials
-// ('anonymous': agent pairing), the owner, or a scope (the owner, or an agent token holding it).
 type Access = 'public' | 'anonymous' | 'owner' | Scope;
 type Call = {
   req: http.IncomingMessage;
@@ -208,19 +202,18 @@ type Call = {
   method: string;
   match: string[];
   c: Record<string, string>;
-  session: Session | undefined; // the owner's checked session; undefined for agents and public routes
-  limit: number; // the route's body cap; 0 (every body too large) when it states none
-  recheck: () => Agent | null; // checks the credentials again after a wait
+  session: Session | undefined;
+  limit: number;
+  recheck: () => Agent | null;
 };
 export type Route = {
   method: string[] | '*';
   path: string | RegExp;
   access: Access;
-  crossSite?: true; // allowed from other sites: the Google sign-in navigations
-  limit?: number; // request body cap in bytes
+  crossSite?: true;
+  limit?: number;
   handle: (call: Call) => unknown;
 };
-// The first route whose path and method match; a `'*'` entry after a path's methods answers the rest.
 export function findRoute(routes: Route[], method: string, pathname: string) {
   for (const route of routes) {
     const match =
@@ -242,7 +235,6 @@ function equal(a: string, b: string) {
 export async function createApp(config: Config, options: AppOptions = {}) {
   const webDir = options.webDir ?? defaultWebDir,
     releaseDir = options.releaseDir ?? defaultReleaseDir;
-  // The release tag without its v; a development checkout has no BUILD_MANIFEST and no version.
   const version =
     /^TAG=v([^\r\n]+)$/m.exec(
       await readFile(path.join(releaseDir, 'BUILD_MANIFEST'), 'utf8').catch(
@@ -287,7 +279,6 @@ export async function createApp(config: Config, options: AppOptions = {}) {
   const agents = new Agents(storage),
     transfers = new Transfers(storage),
     locks = new FileLocks();
-  // Re-checks credentials after a wait: the agent for a bearer token, null for the owner's session.
   function principal(
     cookie: string | null | undefined,
     authorization: string | null | undefined,
@@ -335,7 +326,6 @@ export async function createApp(config: Config, options: AppOptions = {}) {
         };
       },
     }),
-    // Only the server sets `source`: the agent's name, or nothing for the owner.
     onUploadCreate: async (req, upload) => {
       const { source: _client, ...metadata } = upload.metadata ?? {};
       const agent = principal(
@@ -378,7 +368,6 @@ export async function createApp(config: Config, options: AppOptions = {}) {
   const notAllowed = () => {
     throw new HttpError(405, 'Method not allowed');
   };
-  // The shelf's own CLI package, public: `npm install -g <origin>/cli/storagi.tgz`.
   async function cliPackage({ res, method }: Call) {
     const file = await open(
       path.join(releaseDir, 'cli', 'storagi.tgz'),
@@ -458,7 +447,6 @@ export async function createApp(config: Config, options: AppOptions = {}) {
       if (method === 'GET' && suffix === '/preview') {
         const row = storage.get(id)!,
           kind = previewKind(row.name);
-        // Text files preview from the download; only images and videos are re-encoded here.
         if (row.uploadedAt === null || (kind !== 'image' && kind !== 'video'))
           throw new HttpError(404, 'Not found');
         const file = await open(path.join(storage.filesDir, id), 'r'),
@@ -532,7 +520,6 @@ export async function createApp(config: Config, options: AppOptions = {}) {
         }
         const file = await open(path.join(storage.filesDir, id), 'r'),
           release = storage.pin(id);
-        // Linux retains the immutable inode after unlink; the pin keeps its quota charged.
         return async () => {
           try {
             res.setTimeout(30000, () => res.destroy());
@@ -553,7 +540,6 @@ export async function createApp(config: Config, options: AppOptions = {}) {
   }
   const UPLOAD = new RegExp(`^/api/uploads(?:/${ID})?$`),
     TEXT = new RegExp(`^/api/texts/${ID}$`);
-  // Every route, checked in order by `handle` below before its handler runs.
   const routes: Route[] = [
     {
       method: ['GET'],
@@ -768,7 +754,6 @@ export async function createApp(config: Config, options: AppOptions = {}) {
       method: ['POST'],
       path: '/api/texts',
       access: 'text:write',
-      // JSON escaping uses up to six bytes per text byte; this allows the full text limit even then.
       limit: 512 * 1024,
       handle: async ({ req, res, limit, recheck }) => {
         const body = await readJSON(req, limit, 'text');
@@ -799,7 +784,6 @@ export async function createApp(config: Config, options: AppOptions = {}) {
       },
     },
     { method: '*', path: TEXT, access: 'owner', handle: notAllowed },
-    // `upload` and `stored` check the file and the method themselves, in their own order.
     {
       method: ['POST', 'PATCH', 'HEAD', 'OPTIONS'],
       path: UPLOAD,
@@ -848,7 +832,6 @@ export async function createApp(config: Config, options: AppOptions = {}) {
       url.pathname.startsWith('/api') ||
       url.pathname.startsWith('/auth')
     ) {
-      // Lets an agent's CLI notice that the shelf serves a different version of it.
       if (
         version &&
         (authorization !== undefined || route?.access === 'anonymous')
@@ -866,13 +849,11 @@ export async function createApp(config: Config, options: AppOptions = {}) {
         if (authorization !== undefined)
           throw new HttpError(403, 'Agent tokens cannot use this route');
       } else if (authorization !== undefined) {
-        // Bearer requests need no CSRF token (browsers never attach one) but only reach scoped routes.
         const agent = principal(undefined, authorization)!,
           scope = route?.access ?? '';
         if (!SCOPES.includes(scope) || !agent.scopes.includes(scope))
           throw new HttpError(403, 'Agent tokens cannot use this route');
       } else {
-        // Every other access, named or not, needs the owner's session.
         session = auth.session(c[SESSION] || '');
         if (!session) throw new HttpError(401, 'Authentication required');
         if (!['GET', 'HEAD', 'OPTIONS'].includes(method)) {

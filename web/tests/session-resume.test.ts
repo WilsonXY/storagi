@@ -7,8 +7,6 @@ import {
 } from 'tus-js-client';
 import { createDashboard } from '../src/dashboard';
 
-// Run the installed browser Upload, file reader, fingerprint and WebStorage code.
-// Only the HTTP transport is synthetic; no replacement resume/error logic.
 vi.mock('tus-js-client', () =>
   vi.importActual<typeof import('tus-js-client')>(
     'tus-js-client/lib.esm/browser/index.js',
@@ -366,7 +364,6 @@ test.each([204, 401, 403])(
       expect(api.aborts.slice(abortedBefore)).toEqual([
         { method: 'PATCH', url: saved[0].uploadUrl },
       ]);
-      // Even a retained input cannot add work after the authenticated view is removed.
       Object.defineProperty(picker, 'files', {
         configurable: true,
         value: [new File(['late'], 'late.zip')],

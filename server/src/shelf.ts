@@ -3,15 +3,12 @@ import path from 'node:path';
 import type { Storage } from './storage.js';
 import type { Transfers, FileLocks } from './transfers.js';
 
-// Startup recovery and periodic Cleanup of the Shelf. Both ask Storage's one expiry rule;
-// `prune` removes the other expired records (sessions, pairings, tokens) at the start of each pass.
 export function shelfLifecycle(
   storage: Storage,
   transfers: Transfers,
   locks: FileLocks,
   prune: () => void,
 ) {
-  // Runs once before the server listens, so nothing else holds a file.
   async function recover() {
     storage.pruneTexts();
     for (const row of storage.rows()) {
@@ -44,8 +41,6 @@ export function shelfLifecycle(
     for (const id of await readdir(storage.filesDir))
       if (!storage.get(id)) await transfers.remove(id);
   }
-  // Overlapping calls share one pass. Texts go in one statement; each file is rechecked under its lock,
-  // so a write that refreshed its deadline meanwhile survives. A failed file keeps its row for the next pass.
   let cleaning: Promise<void> | undefined;
   function cleanup(): Promise<void> {
     if (cleaning) return cleaning;

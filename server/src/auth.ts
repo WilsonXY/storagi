@@ -212,7 +212,6 @@ export async function verifyIdentity(
   const claims = tokens.claims();
   if (!claims?.sub) throw new HttpError(401, 'Missing verified identity');
   const text = (value: unknown) => (typeof value === 'string' ? value : null);
-  // Only Google's photo host, which the CSP allows.
   const picture = text(claims.picture);
   return {
     sub: claims.sub,

@@ -87,7 +87,6 @@ test('signed OIDC identity, PKCE, state/nonce, allowlist, replay and session rev
         new URL('https://shelf.example/auth/callback?code=x&state=wrong'),
       ),
     );
-    // Rejected logins, including another account, leave the profile alone.
     assert.deepEqual(auth.profile(), ada);
     const relogin = await auth.begin(),
       again = new URL(relogin.url).searchParams;

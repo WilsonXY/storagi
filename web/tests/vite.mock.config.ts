@@ -1,4 +1,3 @@
-/** Test-only service. Never imported by the application or production Vite config. */
 import { defineConfig, type Plugin } from 'vite';
 import { randomUUID } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
@@ -22,7 +21,6 @@ let resumeAuthFailure = 0;
 const uploadRequests: { method: string; path: string; offset?: string }[] = [];
 let files: Copy[] = [];
 let agents: ConnectedAgent[] = [];
-// A connected agent as the real server lists it, holding every scope for a month.
 const agent = (
   id: string,
   name: string,
@@ -35,7 +33,6 @@ const agent = (
   expiresAt: new Date(Date.now() + 30 * 86400000).toISOString(),
   lastUsedAt,
 });
-// The one synthetic pairing code the preview accepts.
 const pairing = { userCode: 'BCDFGHJK', name: 'desk Codex' };
 const partials = new Map<string, Partial>();
 function reset() {

@@ -1,0 +1,8 @@
+{
+  "scripts/acceptance-browser.mjs": 2,
+  "scripts/acceptance-deployment.mjs": 1,
+  "scripts/acceptance-deployment.test.mjs": 1,
+  "scripts/acceptance-large-file.ts": 1,
+  "scripts/acceptance-service-browser.test.ts": 2,
+  "scripts/acceptance-transfer-panel.mjs": 1
+}

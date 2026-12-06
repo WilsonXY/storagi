@@ -26,7 +26,6 @@ export function createToast() {
   let close = () => {},
     undoing = false,
     waiting: [string, Options][] = [];
-  // A notice never pushes an Undo toast away; it waits, in order. A newer Undo toast replaces the old one (the caller folds both into it).
   const toast = (message: string, options: Options = {}) => {
     if (undoing && !options.clockFrom) {
       if (!waiting.some(([m]) => m === message))
@@ -103,8 +102,6 @@ export function fileDrop(options: {
       options.on(on);
     }
   };
-  // A dropped or pasted folder arrives as a File; only its entry tells them apart.
-  // Without the entry API, everything is treated as a file.
   const deliver = (data: DataTransfer, to: typeof options.drop) => {
     const files: File[] = [],
       folders: string[] = [];
@@ -139,12 +136,10 @@ export function fileDrop(options: {
       },
       { signal: events.signal },
     );
-  // Files copied in a file manager, or a copied screenshot, are offered for upload on Ctrl/Cmd+V.
   window.addEventListener(
     'paste',
     (e) => {
       const types = e.clipboardData?.types ?? [];
-      // Text pasted into a field stays text, even when the clipboard also holds a file.
       const t = e.target,
         typing =
           types.includes('text/plain') &&

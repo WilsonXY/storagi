@@ -32,7 +32,6 @@ import { createRequest, offline as isOffline } from './request';
 import { createRetentionSetting } from './retention-setting';
 import { createHoverPreview, previewKind } from './hover-preview';
 import type { FileListing, ShelfFile } from '../../server/src/contract';
-// The policy and Text count are unknown until the first listing.
 type Shelf = Omit<FileListing, 'retentionDays' | 'textCount'> &
   Partial<FileListing>;
 type Writable = {
@@ -180,7 +179,6 @@ export async function createDashboard(
     avatar.textContent = [...session.name][0];
   }
   if (session.picture) {
-    // Swap in only once loaded, so a failed photo leaves the initial.
     const photo = new Image();
     photo.alt = '';
     photo.onload = () => avatar.replaceChildren(photo);
@@ -221,19 +219,14 @@ export async function createDashboard(
       }
     },
   });
-  // A bulk-deleted copy leaves the list during its grace; the toast holds its Undo.
   const hidden = (id: string) => !!deletes.get(id)?.bulk;
-  // A row counting down to its DELETE or sending it, inline or in a bulk batch: not selectable, and never deleted twice.
   const counting = deletes.has;
-  // Checked live, because `order` (and the DOM) can lag a render behind while a swipe settles.
   const selectable = () => order.filter((id) => !counting(id));
   const downloads = new Set<() => void>();
   cleanups.push(() => {
     deletes.destroy();
     for (const cancel of downloads) cancel();
   });
-  // Refreshing or leaving during the grace counts as not undoing: send the DELETEs now, with keepalive so they outlive the page.
-  // ponytail: Chromium allows 256 keepalive requests per frame; beyond that the rest are dropped and those copies stay. A bulk-delete endpoint lifts it.
   let leaving = false;
   listen(window, 'pagehide', () => {
     gestures.cancel();
@@ -299,7 +292,6 @@ export async function createDashboard(
   };
   cleanups.push(onMotionChange(stillPond));
   listen(window, 'resize', stillPond);
-  // The Text canvas stays in the viewport while its masked content scrolls.
   listen(window, 'scroll', () => {
     if (
       textPond?.still &&
@@ -308,7 +300,6 @@ export async function createDashboard(
     )
       textPond.paintStill();
   });
-  // One scheduler for both shelves: Inbox data (also behind the sidebar and Settings) always, plus Text while it is open.
   const auto = new AutoRefresh(async () => {
     const results = await Promise.allSettled([
       inbox(),
@@ -316,7 +307,6 @@ export async function createDashboard(
     ]);
     const failures = results.filter((result) => result.status === 'rejected');
     if (failures.length) {
-      // A successful sibling response cannot cancel recovery for the failed shelf.
       if (
         failures.some(
           ({ reason }) =>
@@ -433,7 +423,6 @@ export async function createDashboard(
           `<div class="group${sort ? ' flat' : ''}">${day ? `<h3>${esc(day)}</h3>` : ''}${list.map((f) => row(f, (names.get(f.name) ?? 0) > 1)).join('')}</div>`,
       )
       .join('');
-    // If the focused Download or Delete button was replaced by the row's Undo, focus moves to that Undo.
     if (focus) {
       const keyed = Array.from(
         root.querySelectorAll<HTMLElement>('[data-key]'),
@@ -589,7 +578,6 @@ export async function createDashboard(
     signal: events.signal,
   });
   cleanups.push(gestures.destroy);
-  // Whatever changed the selection (a drag replaying its starting state, too), a row being deleted never stays in it.
   listen(sel, 'change', () => {
     if (!isInboxView()) sel.ids.clear();
     for (const id of sel.ids) if (counting(id)) sel.ids.delete(id);
@@ -607,7 +595,6 @@ export async function createDashboard(
     const id = row.dataset.id!,
       f = shelf.files.find((f) => f.id === id)!;
     if (t.closest('.lead')) {
-      // Cancelling a click on the box makes the browser restore its old state after syncRows (HTML's legacy-canceled-activation), so only the label's click is cancelled.
       if (counting(id) || !t.matches('.check')) e.preventDefault();
       if (!counting(id)) sel.toggle(id, selectable(), e.shiftKey);
       return;
@@ -619,7 +606,7 @@ export async function createDashboard(
     if (counting(id) && !b.hasAttribute('data-undo')) {
       e.preventDefault();
       return;
-    } // a stale button on a row already being deleted
+    }
     if (b.hasAttribute('data-dl')) {
       download(e, f);
       return;
@@ -703,7 +690,7 @@ export async function createDashboard(
       return;
     }
     event.preventDefault();
-    const handle = picker({ suggestedName: f.name }); // Must run synchronously in the user's click.
+    const handle = picker({ suggestedName: f.name });
     void streamDownload(handle, f);
   }
   async function streamDownload(handle: ReturnType<SavePicker>, f: ShelfFile) {
@@ -995,7 +982,6 @@ export async function createDashboard(
       closeSignout();
   });
   listen(window, 'keydown', (e: KeyboardEvent) => {
-    // An open confirmation owns the keyboard.
     if (!active || root.querySelector('dialog[open]')) return;
     if (retention.takesKey(e)) return;
     const typing =

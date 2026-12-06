@@ -1,4 +1,3 @@
-// Anonymous live checks only. Never print origins, response headers, cookies or bodies.
 // Run: node scripts/acceptance-deployment.mjs
 import assert from 'node:assert/strict';
 import http from 'node:http';
@@ -58,7 +57,6 @@ try {
         let bytes = 0;
         res.on('data', (chunk) => {
           bytes += chunk.length;
-          // Built assets only: retain at most 2 MiB, never arbitrary downloads.
           if (bytes > 2 * 1024 * 1024)
             req.destroy(new Error('Response exceeds byte limit'));
           else chunks.push(chunk);

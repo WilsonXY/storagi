@@ -221,7 +221,6 @@ test('shortening counts both live item types and commits only within the confirm
     assert.equal((await listing(f)).retentionDays, 30);
     assert.deepEqual(textRows(f), beforeTexts);
     assert.equal(storage.textsEtag(), beforeEtag);
-    // One file and one Text cross the exact <= boundary while the popup is open.
     f.setNow(f.now() + 1);
     response = await save(f, 7, 4);
     assert.equal(response.status, 409);
@@ -386,7 +385,6 @@ test('zero-byte and crash-recovered completions use the persisted policy without
       completedAt / 1000,
       completedAt / 1000,
     );
-    // A saved deadline from a previous version must survive startup unchanged, even if it differs from policy.
     f.app.storage.db
       .prepare('UPDATE files SET expiresAt=? WHERE id=?')
       .run(zeroRow.uploadedAt! + 30 * DAY, zeroId);
@@ -572,7 +570,6 @@ test('cleanup overlapping the real settings save extends live copies without rev
       async function (this: InstanceType<typeof Transfers>, id: string) {
         if (id === expired) {
           overlapped = true;
-          // Cleanup already checked this expired copy under its file lock; save while deletion is pending.
           const response = await save(f, 60);
           assert.equal(response.status, 200);
           assert.equal(f.app.storage.get(expired)!.expiresAt, f.now());

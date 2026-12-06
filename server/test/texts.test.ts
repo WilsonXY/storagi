@@ -16,7 +16,6 @@ const list = async (f: Awaited<ReturnType<typeof fixture>>) => {
   return (await response.json()).texts;
 };
 
-// Keep the synthetic test session valid when isolating retention beyond its normal seven days.
 const advanceShelfClock = (
   f: Awaited<ReturnType<typeof fixture>>,
   at: number,
@@ -192,7 +191,6 @@ test('text validation bounds UTF-8 and JSON bodies and rejects malformed/type/em
     assert.equal((await post(f, 'x'.repeat(65537))).status, 413);
     assert.equal((await post(f, '🙂'.repeat(16384))).status, 201);
     assert.equal((await post(f, '🙂'.repeat(16385))).status, 413);
-    // JSON escaping can use six body bytes per one text byte; valid text still fits.
     assert.equal((await post(f, '\u0000'.repeat(65536))).status, 201);
     assert.equal(
       (

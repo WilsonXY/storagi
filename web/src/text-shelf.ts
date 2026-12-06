@@ -23,7 +23,6 @@ export function createTextShelf(
   root: HTMLElement,
   request: Request,
   toast: (message: string) => void,
-  // The dashboard's shared AutoRefresh: it schedules, deduplicates and retries; this module only fetches.
   scheduled: () => Promise<void>,
 ) {
   const $ = <T extends HTMLElement = HTMLElement>(selector: string) =>
@@ -84,8 +83,6 @@ export function createTextShelf(
         ? 'No text matches your search.'
         : 'Text you send appears here on your other devices.';
     const container = $('#text-items');
-    // Keep existing nodes during polling: selecting text, scrolling and keyboard focus stay put.
-    // A card that leaves the list closes its confirmation, so it comes back with Copy and Delete.
     for (const el of container.querySelectorAll<HTMLElement>('article'))
       if (!visible.some((x) => x.id === el.dataset.textId)) {
         el.remove();
@@ -190,7 +187,6 @@ export function createTextShelf(
       loaded = true;
       sync('Up to date · refreshes every 60s');
       render();
-      // Send/delete errors remain visible until the user acts again.
     } catch (e) {
       if (alive) {
         sync('Could not refresh · retrying within 60s');
@@ -313,7 +309,6 @@ export function createTextShelf(
       const confirm = button.hasAttribute('data-text-delete');
       if (confirm) deletes.confirm(item.id);
       else deletes.cancel(item.id);
-      // Shown here too: renders wait while a swipe settles, and focus needs the buttons now.
       card.querySelector<HTMLElement>('.text-delete-confirm')!.hidden =
         !confirm;
       card.querySelector<HTMLElement>('[data-text-delete]')!.hidden = confirm;
@@ -336,7 +331,6 @@ export function createTextShelf(
       card.querySelector<HTMLElement>('[data-text-undo]')!.focus();
     }
   });
-  // `focus`: confirmed with the card's Delete button, so focus moves on once the card goes.
   function queueDelete(id: string, focus = false) {
     const queued = deletes.queue([id], {
       done: (removed, failure) => {

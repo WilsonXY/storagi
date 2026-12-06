@@ -1,7 +1,7 @@
 export const GRACE_SECONDS = 4;
 export type DeleteState = {
   state: 'confirm' | 'deleted' | 'deleting';
-  left: number; // whole seconds of grace left
+  left: number;
   bulk: boolean;
 };
 type Done = (removed: string[], error?: unknown) => void;
@@ -10,17 +10,15 @@ type Batch = {
   left: number;
   bulk: boolean;
   done?: Done;
-  timer?: ReturnType<typeof setInterval>; // set only while the grace runs
+  timer?: ReturnType<typeof setInterval>;
 };
-// One list's deletes: Confirm → Deleted (Undo, countdown) → Deleting. The real DELETEs wait until the grace ends, or until flush() (the page is closing).
-// Calls made by the list (confirm, cancel, queue, undo) leave rendering to it; changes the queue makes by itself (ticks, Deleting, the end of a batch) call render or tick.
 export function deleteQueue({
   remove,
   render,
   tick = () => render(),
   grace = GRACE_SECONDS * 1000,
 }: {
-  remove: (id: string) => Promise<unknown>; // one DELETE; a 404 or 410 means it is already gone
+  remove: (id: string) => Promise<unknown>;
   render: () => void;
   tick?: (ids: string[], seconds: number) => void;
   grace?: number;
@@ -36,10 +34,8 @@ export function deleteQueue({
     if (!batch.timer) return;
     stop(batch);
     batch.left = 0;
-    // A bulk batch's rows are already hidden; re-rendering would only drop focus from another row.
     if (!batch.bulk) render();
     if (dead) return;
-    // All at once: only requests started before unload are sent.
     const results = await Promise.allSettled(
       batch.ids.map(async (id) => remove(id)),
     );
@@ -52,7 +48,6 @@ export function deleteQueue({
         [404, 410].includes((result.reason as { status?: number })?.status!)
       )
         removed.push(batch.ids[i]);
-      // Whatever was thrown, a failure is reported as an Error with a message the list can show.
       else
         error ??=
           typeof result.reason?.message === 'string'
@@ -84,17 +79,14 @@ export function deleteQueue({
           ? { state: 'confirm', left: Math.ceil(grace / 1000), bulk: false }
           : undefined;
     },
-    // Counting down or being deleted: never deleted a second time.
     has: (id: string) => batches.has(id),
     confirm(id: string) {
       if (!dead && !batches.has(id)) confirming.add(id);
     },
-    // Without an id, closes every confirmation.
     cancel(id?: string) {
       if (id === undefined) confirming.clear();
       else confirming.delete(id);
     },
-    // Ids already counting down keep their own Undo. A bulk batch takes in earlier bulk batches still in their grace, with one fresh grace.
     queue(
       ids: string[],
       { bulk = false, done }: { bulk?: boolean; done?: Done } = {},
