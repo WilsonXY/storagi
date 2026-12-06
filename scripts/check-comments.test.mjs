@@ -16,8 +16,12 @@ test('finds line and block comments in scripts, not lookalikes in strings, templ
     'const a = 1; // @vitest-environment node',
     'a++ / 2; // after a postfix increment',
     'export default /https?:\\/\\//;',
+    "for await (const x of y) /'/.test(x); // after for await",
   ].join('\n');
-  assert.deepEqual(findComments('a.ts', src), [1, 2, 4, 6, 7, 8, 9, 10, 11]);
+  assert.deepEqual(
+    findComments('a.ts', src),
+    [1, 2, 4, 6, 7, 8, 9, 10, 11, 13],
+  );
   assert.deepEqual(
     findComments('b.ts', '// @vitest-environment node\nx(); // c'),
     [2],
@@ -37,6 +41,11 @@ test('a quote left open in a shell script fails instead of hiding later comments
   assert.deepEqual(
     findComments('c.sh', 'x=$((1 << 2))\ncat <<<word\n# three\n'),
     [3],
+  );
+  assert.throws(() => findComments('d.sh', "x=$'open\n"), /unclosed \$'/);
+  assert.deepEqual(
+    findComments('e.sh', 'cat <<\\EOF\n# data\nEOF\necho \\\n# five\n'),
+    [5],
   );
 });
 

@@ -62,7 +62,9 @@ function scanScript(src, i, end, found, closeOnBrace) {
     } else if (/[\w$]/.test(c)) {
       const start = i;
       while (i < end && /[\w$]/.test(src[i])) i++;
-      prev = prev === '.' ? 'x' : src.slice(start, i);
+      const word = src.slice(start, i);
+      if (prev === '.') prev = 'x';
+      else if (prev !== 'for' || word !== 'await') prev = word;
     } else if ((c === '+' || c === '-') && next === c) {
       i += 2;
       prev = 'x';
@@ -142,7 +144,7 @@ function scanHash(path, src, found, mode) {
       if (!(i === 0 && src[1] === '!') && !pin) found.push(i);
       i = eol - 1;
       continue;
-    } else if (shell && c === '\\') i++;
+    } else if (shell && c === '\\' && src[i + 1] !== '\n') i++;
     else if (shell && c === '$' && src[i + 1] === "'") ((quote = '$'), i++);
     else if (shell && (c === "'" || c === '"')) quote = c;
     else if (
@@ -151,7 +153,8 @@ function scanHash(path, src, found, mode) {
       !/[<]/.test(src[i - 1] + src[i + 2])
     ) {
       heredoc =
-        /^<<(-?)\s*(['"]?)([A-Za-z_][\w.-]*)\2/.exec(src.slice(i)) ?? heredoc;
+        /^<<(-?)[ \t]*(?:\\|(['"]?))([A-Za-z_][\w.-]*)\2/.exec(src.slice(i)) ??
+        heredoc;
     }
     if (c === '\n' && heredoc) {
       i = heredocEnd(path, src, i, heredoc);
@@ -161,7 +164,9 @@ function scanHash(path, src, found, mode) {
     else if (!/[ \t]/.test(c)) lineStart = false;
   }
   if (quote)
-    throw new Error(`${path}: unclosed ${quote}; cannot count its comments`);
+    throw new Error(
+      `${path}: unclosed ${quote === '$' ? "$'" : quote}; cannot count its comments`,
+    );
 }
 
 export function findComments(path, src) {
