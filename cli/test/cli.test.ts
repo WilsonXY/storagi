@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { createHash, randomBytes } from 'node:crypto';
 import {
+  chmod,
   lstat,
   mkdir,
   mkdtemp,
@@ -213,7 +214,9 @@ test(
   async () => {
     const { env, file } = await home();
     const elsewhere = path.join(dir, 'elsewhere.json');
-    await writeFile(elsewhere, '{}', { mode: 0o644 });
+    await writeFile(elsewhere, '{}');
+    // Set it after writing: a umask such as the deploy service's 0077 would mask a create mode.
+    await chmod(elsewhere, 0o644);
     await mkdir(path.dirname(file), { recursive: true });
     await symlink(elsewhere, file);
     await login(env);

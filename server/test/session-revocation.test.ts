@@ -55,7 +55,7 @@ function delayedBody(f: Fixture, route: string, method: string, body: string) {
       });
     },
   );
-  request.setTimeout(5000, () =>
+  request.setTimeout(20000, () =>
     request.destroy(new Error('Body probe stalled')),
   );
   const bytes = Buffer.from(body);

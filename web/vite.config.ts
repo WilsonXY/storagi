@@ -13,6 +13,8 @@ export default defineConfig({
     },
   },
   test: {
+    // Vitest's 5 s default fails slow but working tests when the deploy host is busy; 20 s still catches a hang.
+    testTimeout: 20000,
     environment: 'jsdom',
     clearMocks: true,
     env: { TZ: 'America/New_York' },

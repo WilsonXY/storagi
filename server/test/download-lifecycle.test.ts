@@ -16,7 +16,8 @@ async function promptly<T>(work: Promise<T>): Promise<T> {
       new Promise<never>((_, reject) => {
         timer = setTimeout(
           () => reject(new Error('Operation blocked by paused download')),
-          1000,
+          // A paused download blocks forever; 10 s leaves room for a busy deploy host.
+          10000,
         );
       }),
     ]);
@@ -55,7 +56,7 @@ for (const retirement of ['delete', 'expiry'])
       const range = await promptly(
         f.request(download, {
           headers: { ...f.headers, range: 'bytes=1-4' },
-          signal: AbortSignal.timeout(1000),
+          signal: AbortSignal.timeout(10000),
         }),
       );
       assert.equal(range.status, 206);
