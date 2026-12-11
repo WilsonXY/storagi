@@ -27,6 +27,15 @@ export function createTransferView(root: HTMLElement) {
     root.querySelector<T>(s)!;
   const items: Transfer[] = [],
     history: { up: number; down: number }[] = [];
+  const rendered = new Map<
+    number,
+    {
+      last: number;
+      state: Transfer['state'];
+      leaving: boolean;
+      timer?: ReturnType<typeof setTimeout>;
+    }
+  >();
   let serial = 0,
     dead = false;
   const live = (t: Transfer) => ['uploading', 'downloading'].includes(t.state);
@@ -65,6 +74,38 @@ export function createTransferView(root: HTMLElement) {
   };
   function render(t: Transfer) {
     if (dead) return;
+    const entry = rendered.get(t.id);
+    if (
+      live(t) &&
+      entry &&
+      entry.state === t.state &&
+      entry.leaving === Boolean(t.leaving)
+    ) {
+      const wait = 100 - (Date.now() - entry.last);
+      if (wait > 0) {
+        if (!entry.timer) {
+          entry.timer = setTimeout(() => {
+            entry.timer = undefined;
+            if (!dead && items.includes(t)) flush(t);
+          }, wait);
+        }
+        return;
+      }
+    }
+    flush(t);
+  }
+  function flush(t: Transfer) {
+    if (dead) return;
+    const prev = rendered.get(t.id);
+    if (prev?.timer) {
+      clearTimeout(prev.timer);
+      prev.timer = undefined;
+    }
+    rendered.set(t.id, {
+      last: Date.now(),
+      state: t.state,
+      leaving: Boolean(t.leaving),
+    });
     let row = $(`#tr-list [data-tid="${t.id}"]`);
     if (!row) {
       row = document.createElement('li');
@@ -216,6 +257,9 @@ export function createTransferView(root: HTMLElement) {
           render(t);
         } else {
           $(`[data-tid="${t.id}"]`)?.remove();
+          const entry = rendered.get(t.id);
+          if (entry?.timer) clearTimeout(entry.timer);
+          rendered.delete(t.id);
           items.splice(items.indexOf(t), 1);
         }
       }
@@ -279,9 +323,21 @@ export function createTransferView(root: HTMLElement) {
       items.push(t);
       return t;
     },
+    remove(t: Transfer) {
+      const entry = rendered.get(t.id);
+      if (entry?.timer) clearTimeout(entry.timer);
+      rendered.delete(t.id);
+      $(`#tr-list [data-tid="${t.id}"]`)?.remove();
+      const index = items.indexOf(t);
+      if (index >= 0) items.splice(index, 1);
+      if (!dead) summary();
+    },
     destroy() {
       dead = true;
       clearInterval(timer);
+      for (const entry of rendered.values())
+        if (entry.timer) clearTimeout(entry.timer);
+      rendered.clear();
     },
   };
 }

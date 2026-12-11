@@ -157,3 +157,66 @@ test('immutable download validators support If-Range matches and return full con
     await f.close();
   }
 });
+
+test('PATCH checks disk headroom on the first chunk and every 1 MiB and returns 507 on exhaustion', async () => {
+  let available = 10 * 1024 * 1024,
+    checks = 0;
+  const f = await fixture(
+    4 * 1024 * 1024,
+    {},
+    {
+      freeBytes: () => {
+        checks++;
+        return available;
+      },
+    },
+  );
+  try {
+    const create = await f.request('/api/uploads', {
+      method: 'POST',
+      headers: {
+        ...f.headers,
+        'upload-length': String(1500 * 1024),
+        'upload-metadata':
+          'filename ' + Buffer.from('big.bin').toString('base64'),
+      },
+    });
+    assert.equal(create.status, 201);
+    const location = create.headers.get('location')!;
+    checks = 0;
+    const body = new ReadableStream<Uint8Array>({
+      start(controller) {
+        for (let i = 0; i < 64; i++)
+          controller.enqueue(Buffer.alloc(16 * 1024, 1));
+        controller.close();
+      },
+    });
+    const part1 = await f.request(location, {
+      method: 'PATCH',
+      headers: {
+        ...f.headers,
+        'content-type': 'application/offset+octet-stream',
+        'upload-offset': '0',
+      },
+      body,
+      duplex: 'half',
+    } as RequestInit);
+    assert.equal(part1.status, 204, await part1.text());
+    assert.ok(checks <= 3, `expected periodic headroom checks, got ${checks}`);
+
+    available = 0;
+    const part2 = await f.request(location, {
+      method: 'PATCH',
+      headers: {
+        ...f.headers,
+        'content-type': 'application/offset+octet-stream',
+        'upload-offset': String(1024 * 1024),
+      },
+      body: Buffer.alloc(476 * 1024, 2),
+    });
+    assert.equal(part2.status, 507);
+    assert.equal((await part2.json()).error, 'Insufficient disk headroom');
+  } finally {
+    await f.close();
+  }
+});

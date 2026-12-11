@@ -14,6 +14,7 @@ export type RequestOptions = {
   gone?: string;
   notModified?: boolean;
   listing?: boolean;
+  silentOffline?: boolean;
 };
 export type Request = (
   path: string,
@@ -44,7 +45,8 @@ export function createRequest(config: {
         ...(signal ? { signal } : {}),
       });
     } catch (error) {
-      if ((error as Error).name !== 'AbortError') config.onOffline(true);
+      if ((error as Error).name !== 'AbortError' && !options.silentOffline)
+        config.onOffline(true);
       throw error;
     }
     if (sessionExpired(response.status)) {
@@ -53,7 +55,8 @@ export function createRequest(config: {
     }
     if (!response.ok && !(response.status === 304 && options.notModified)) {
       const reply = await response.json().catch(() => ({}));
-      if (offline(response.status)) config.onOffline(true);
+      if (offline(response.status) && !options.silentOffline)
+        config.onOffline(true);
       throw Object.assign(
         new Error(
           (response.status === 404 || response.status === 410) && options.gone

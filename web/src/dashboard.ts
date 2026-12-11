@@ -29,6 +29,11 @@ import { createTextShelf } from './text-shelf';
 import { createAgents } from './agents';
 import { rowGestures } from './gestures';
 import { createRequest, offline as isOffline } from './request';
+import {
+  createDirectClient,
+  DirectError,
+  DirectTransportError,
+} from './direct';
 import { createRetentionSetting } from './retention-setting';
 import { createHoverPreview, previewKind } from './hover-preview';
 import type { FileListing, ShelfFile } from '../../server/src/contract';
@@ -233,6 +238,7 @@ export async function createDashboard(
     leaving = true;
     deletes.flush();
     texts.flush();
+    direct.destroy();
     leaving = false;
     closeToast();
   });
@@ -369,6 +375,8 @@ export async function createDashboard(
     onOffline: setOffline,
     keepalive: () => leaving,
   });
+  const direct = createDirectClient(request);
+  cleanups.push(direct.destroy);
   const texts = createTextShelf(root, request, toast, () => auto.now());
   cleanups.push(texts.destroy);
   const agents = createAgents(root, request);
@@ -681,10 +689,44 @@ export async function createDashboard(
     a.click();
     a.remove();
   }
+  function bufferedWriter(writable: Writable, threshold = 2 * 1024 * 1024) {
+    let chunks: Uint8Array[] = [];
+    let buffered = 0;
+    async function flush() {
+      if (!buffered) return;
+      const batch = chunks;
+      const total = buffered;
+      chunks = [];
+      buffered = 0;
+      if (batch.length === 1) {
+        await writable.write(batch[0]);
+        return;
+      }
+      const merged = new Uint8Array(total);
+      let offset = 0;
+      for (const chunk of batch) {
+        merged.set(chunk, offset);
+        offset += chunk.byteLength;
+      }
+      await writable.write(merged);
+    }
+    async function write(chunk: Uint8Array) {
+      if (!chunk.byteLength) return;
+      chunks.push(chunk);
+      buffered += chunk.byteLength;
+      if (buffered >= threshold) await flush();
+    }
+    return { write, flush };
+  }
   function download(event: MouseEvent, f: ShelfFile) {
     const picker = (window as Window & { showSaveFilePicker?: SavePicker })
       .showSaveFilePicker;
     if (!picker) {
+      if (direct.supported() && f.size > 0 && f.size <= 64 * 1024 * 1024) {
+        event.preventDefault();
+        void blobDirectDownload(f);
+        return;
+      }
       openTransfers();
       toast('Downloading in your browser');
       return;
@@ -693,8 +735,80 @@ export async function createDashboard(
     const handle = picker({ suggestedName: f.name });
     void streamDownload(handle, f);
   }
+  async function blobDirectDownload(f: ShelfFile) {
+    const controller = new AbortController();
+    const t = transfers.add(f.name, f.size, 'down');
+    const cancel = () => {
+      controller.abort();
+      t.state = 'cancelled';
+      transfers.render(t);
+    };
+    t.action = cancel;
+    transfers.render(t);
+    openTransfers();
+    downloads.add(cancel);
+    const chunks: Uint8Array[] = [];
+    try {
+      await direct.download(f.id, 0, {
+        signal: controller.signal,
+        onReady(info) {
+          t.size = info.size;
+          t.state = 'downloading';
+          t.metrics.progress(0, t.size);
+          transfers.render(t);
+        },
+        onChunk(chunk) {
+          if (controller.signal.aborted)
+            throw new DOMException('Cancelled', 'AbortError');
+          chunks.push(chunk);
+          t.sent += chunk.byteLength;
+          t.metrics.progress(t.sent, t.size);
+          transfers.render(t);
+        },
+      });
+      if (controller.signal.aborted || !active) return;
+      const url = URL.createObjectURL(new Blob(chunks as BlobPart[]));
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = f.name;
+      document.body.append(a);
+      a.click();
+      a.remove();
+      setTimeout(() => URL.revokeObjectURL(url), 1000);
+      t.state = 'done';
+      t.sent = t.size;
+      transfers.render(t);
+    } catch (error) {
+      const cancelled =
+        controller.signal.aborted || (error as Error).name === 'AbortError';
+      if (cancelled || !active) return;
+      if (error instanceof DirectError) {
+        if (error.status === 401 || error.status === 403) {
+          locked(true);
+          return;
+        }
+        if (error.status === 404 || error.status === 410) {
+          t.state = 'error';
+          t.message =
+            'This copy has expired or was removed. Refresh your Inbox.';
+          transfers.render(t);
+          toast(t.message);
+          return;
+        }
+      }
+      transfers.remove(t);
+      browserDownload(f);
+      toast('Downloading in your browser');
+    } finally {
+      downloads.delete(cancel);
+    }
+  }
   async function streamDownload(handle: ReturnType<SavePicker>, f: ShelfFile) {
     const controller = new AbortController();
+    const GONE = 'This copy has expired or was removed. Refresh your Inbox.';
+    const RANGE_CHUNK = 4 * 1024 * 1024;
+    const RANGE_MIN_SIZE = 8 * 1024 * 1024;
+    const RANGE_CONCURRENCY = 4;
     let writable: Writable | undefined,
       t: ReturnType<typeof transfers.add> | undefined;
     const cancel = () => {
@@ -718,34 +832,278 @@ export async function createDashboard(
         await writable.abort();
         return;
       }
-      const response = await request(
-        `/api/files/${encodeURIComponent(f.id)}/download`,
-        {
-          signal: controller.signal,
-          gone: 'This copy has expired or was removed. Refresh your Inbox.',
-        },
-      );
-      if (!response.body)
-        throw new Error('This browser could not stream the download.');
-      t.size = Number(response.headers.get('Content-Length')) || f.size;
-      t.state = 'downloading';
-      t.metrics.progress(0, t.size);
-      transfers.render(t);
-      const reader = response.body.getReader();
-      while (true) {
-        const { done, value } = await reader.read().catch((error) => {
-          if (!controller.signal.aborted) setOffline(true);
-          throw error;
-        });
-        if (done) break;
-        if (controller.signal.aborted)
-          throw new DOMException('Cancelled', 'AbortError');
-        await writable.write(value);
-        t.sent += value.length;
-        t.metrics.progress(t.sent, t.size);
-        transfers.render(t);
+      const writer = bufferedWriter(writable, 2 * 1024 * 1024);
+      const transfer = t;
+      let received = 0;
+      let etag = '';
+      let total = f.size;
+      let completed = false;
+
+      const pipeBody = async (response: Response) => {
+        if (!response.body) {
+          const buf = new Uint8Array(await response.arrayBuffer());
+          if (controller.signal.aborted)
+            throw new DOMException('Cancelled', 'AbortError');
+          if (buf.byteLength) {
+            await writer.write(buf);
+            received += buf.byteLength;
+            transfer.sent = received;
+            transfer.metrics.progress(transfer.sent, transfer.size);
+            transfers.render(transfer);
+          }
+          return;
+        }
+        const reader = response.body.getReader();
+        while (true) {
+          const { done, value } = await reader.read().catch((error) => {
+            if (!controller.signal.aborted) setOffline(true);
+            throw error;
+          });
+          if (done) break;
+          if (controller.signal.aborted)
+            throw new DOMException('Cancelled', 'AbortError');
+          await writer.write(value);
+          received += value.byteLength;
+          transfer.sent = received;
+          transfer.metrics.progress(transfer.sent, transfer.size);
+          transfers.render(transfer);
+        }
+      };
+
+      if (direct.supported()) {
+        try {
+          await direct.download(f.id, 0, {
+            signal: controller.signal,
+            onReady(info) {
+              total = info.size;
+              etag = info.etag;
+              transfer.size = total;
+              transfer.state = 'downloading';
+              transfer.metrics.progress(0, transfer.size);
+              transfers.render(transfer);
+            },
+            async onChunk(chunk) {
+              if (controller.signal.aborted)
+                throw new DOMException('Cancelled', 'AbortError');
+              await writer.write(chunk);
+              received += chunk.byteLength;
+              transfer.sent = received;
+              transfer.metrics.progress(transfer.sent, transfer.size);
+              transfers.render(transfer);
+            },
+          });
+          completed = true;
+        } catch (error) {
+          if (
+            controller.signal.aborted ||
+            (error as Error).name === 'AbortError'
+          )
+            throw error;
+          if (error instanceof DirectError) {
+            if (error.status === 401 || error.status === 403) {
+              locked(true);
+              throw new Error('Your session expired. Sign in again.');
+            }
+            if (error.status === 404 || error.status === 410)
+              throw new Error(GONE);
+          } else if (error instanceof DirectTransportError) {
+            if (error.etag) etag = error.etag;
+            if (error.size) total = error.size;
+          } else {
+            throw error;
+          }
+        }
+      }
+
+      if (!completed) {
+        const downloadUrl = `/api/files/${encodeURIComponent(f.id)}/download`;
+        if (received === 0 && f.size < RANGE_MIN_SIZE) {
+          const response = await request(downloadUrl, {
+            signal: controller.signal,
+            gone: GONE,
+          });
+          if (!response.body)
+            throw new Error('This browser could not stream the download.');
+          transfer.size =
+            Number(response.headers.get('Content-Length')) || f.size;
+          transfer.state = 'downloading';
+          transfer.metrics.progress(0, transfer.size);
+          transfers.render(transfer);
+          await pipeBody(response);
+        } else {
+          const firstEnd =
+            total > 0
+              ? Math.min(total - 1, received + RANGE_CHUNK - 1)
+              : received + RANGE_CHUNK - 1;
+          const first = await request(downloadUrl, {
+            headers: {
+              Range: `bytes=${received}-${firstEnd}`,
+              ...(etag ? { 'If-Range': etag } : {}),
+            },
+            signal: controller.signal,
+            gone: GONE,
+          });
+          if (first.status === 200) {
+            if (received > 0)
+              throw new Error(
+                'This copy changed during download. Please retry.',
+              );
+            if (!first.body)
+              throw new Error('This browser could not stream the download.');
+            transfer.size =
+              Number(first.headers.get('Content-Length')) || f.size;
+            transfer.state = 'downloading';
+            transfer.metrics.progress(0, transfer.size);
+            transfers.render(transfer);
+            await pipeBody(first);
+          } else if (first.status === 206) {
+            const match = /^bytes (\d+)-(\d+)\/(\d+)$/.exec(
+              first.headers.get('Content-Range') ?? '',
+            );
+            if (!match)
+              throw new Error('The host returned an invalid download range.');
+            const start = Number(match[1]);
+            const end = Number(match[2]);
+            const parsedTotal = Number(match[3]);
+            if (start !== received || end < start || end >= parsedTotal)
+              throw new Error(
+                'The host returned an unexpected download range.',
+              );
+            etag = first.headers.get('ETag') ?? etag;
+            total = parsedTotal;
+            transfer.size = total;
+            transfer.state = 'downloading';
+            transfer.metrics.progress(transfer.sent, transfer.size);
+            transfers.render(transfer);
+            await pipeBody(first);
+            if (received !== end + 1)
+              throw new Error('Download range was truncated.');
+            const nextOffset = end + 1;
+            if (nextOffset < total) {
+              const rangeAbort = new AbortController();
+              const onCancel = () => rangeAbort.abort();
+              controller.signal.addEventListener('abort', onCancel, {
+                once: true,
+              });
+              const totalChunks = Math.ceil((total - nextOffset) / RANGE_CHUNK);
+              const concurrency =
+                etag && !etag.startsWith('W/')
+                  ? Math.min(RANGE_CONCURRENCY, totalChunks)
+                  : 1;
+              let nextIdx = 0;
+              let writeIdx = 0;
+              let firstError: unknown;
+              const pending = new Map<number, Uint8Array>();
+              const waiters = new Set<() => void>();
+              const wakeAll = () => {
+                for (const fn of waiters) fn();
+                waiters.clear();
+              };
+              const waitWindow = () =>
+                new Promise<void>((resolve) => {
+                  waiters.add(resolve);
+                });
+              let draining: Promise<void> | null = null;
+              const drain = async () => {
+                while (draining) await draining;
+                if (!pending.has(writeIdx) || firstError) return;
+                const run = (async () => {
+                  while (pending.has(writeIdx) && !firstError) {
+                    const chunk = pending.get(writeIdx)!;
+                    pending.delete(writeIdx);
+                    writeIdx++;
+                    wakeAll();
+                    await writer.write(chunk);
+                    received += chunk.byteLength;
+                    transfer.sent = received;
+                    transfer.metrics.progress(transfer.sent, transfer.size);
+                    transfers.render(transfer);
+                  }
+                })();
+                draining = run
+                  .catch(() => {})
+                  .finally(() => {
+                    draining = null;
+                  });
+                await run;
+              };
+              const worker = async () => {
+                while (!firstError && !rangeAbort.signal.aborted) {
+                  while (
+                    !firstError &&
+                    !rangeAbort.signal.aborted &&
+                    nextIdx < totalChunks &&
+                    nextIdx - writeIdx >= concurrency
+                  ) {
+                    await waitWindow();
+                  }
+                  if (
+                    firstError ||
+                    rangeAbort.signal.aborted ||
+                    nextIdx >= totalChunks
+                  )
+                    break;
+                  const idx = nextIdx++;
+                  const chunkStart = nextOffset + idx * RANGE_CHUNK;
+                  const chunkEnd = Math.min(
+                    total - 1,
+                    chunkStart + RANGE_CHUNK - 1,
+                  );
+                  const expectedLen = chunkEnd - chunkStart + 1;
+                  try {
+                    const res = await request(downloadUrl, {
+                      headers: {
+                        Range: `bytes=${chunkStart}-${chunkEnd}`,
+                        ...(etag ? { 'If-Range': etag } : {}),
+                      },
+                      signal: rangeAbort.signal,
+                      gone: GONE,
+                    });
+                    if (res.status !== 206)
+                      throw new Error(
+                        'This copy changed during download. Please retry.',
+                      );
+                    if (
+                      res.headers.get('Content-Range') !==
+                      `bytes ${chunkStart}-${chunkEnd}/${total}`
+                    )
+                      throw new Error(
+                        'The host returned an unexpected download range.',
+                      );
+                    const buf = new Uint8Array(await res.arrayBuffer());
+                    if (buf.byteLength !== expectedLen)
+                      throw new Error('Download range was truncated.');
+                    pending.set(idx, buf);
+                    await drain();
+                  } catch (error) {
+                    if (!firstError) {
+                      firstError = error;
+                      rangeAbort.abort();
+                      wakeAll();
+                    }
+                    break;
+                  }
+                }
+              };
+              try {
+                await Promise.all(
+                  Array.from({ length: concurrency }, () => worker()),
+                );
+                if (draining) await draining;
+                if (firstError) throw firstError;
+              } finally {
+                controller.signal.removeEventListener('abort', onCancel);
+              }
+            }
+          } else {
+            throw new Error(
+              'The host could not complete that download. Please try again.',
+            );
+          }
+        }
       }
       if (controller.signal.aborted) return;
+      await writer.flush();
       await writable.close();
       t.state = 'done';
       t.sent = t.size;
@@ -1029,6 +1387,8 @@ export async function createDashboard(
       expired: () => locked(true),
       offline: () => setOffline(true),
       view: transfers,
+      direct,
+      fetch: dependencies.fetch,
       queued: (n) => {
         openTransfers();
         toast(`${n} ${n === 1 ? 'file' : 'files'} queued`, {
