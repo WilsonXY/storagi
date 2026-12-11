@@ -14,7 +14,6 @@ function delayedBody(f: Fixture, route: string, method: string, body: string) {
   const reading = new Promise<http.IncomingMessage>((resolve) => {
     consumed = resolve;
   });
-  // Observe the real parser, without replacing auth, body bytes or storage.
   if (route === '/api/settings') {
     f.app.server.prependOnceListener('request', (req) => {
       assert.equal(req.url, route);
@@ -22,13 +21,11 @@ function delayedBody(f: Fixture, route: string, method: string, body: string) {
       req[Symbol.asyncIterator] = async function* () {
         for await (const chunk of { [Symbol.asyncIterator]: iterate }) {
           yield chunk;
-          // The parser has consumed this chunk and asked for another.
           consumed(req);
         }
       };
     });
   } else {
-    // Runs after readTextBody installs its data handler, before bytes arrive.
     f.app.server.once('request', (req) => {
       assert.equal(req.url, route);
       assert.ok(req.listenerCount('data') > 0);
@@ -59,7 +56,6 @@ function delayedBody(f: Fixture, route: string, method: string, body: string) {
     request.destroy(new Error('Body probe stalled')),
   );
   const bytes = Buffer.from(body);
-  // Split Text inside a UTF-8 character, exercising the real decoder too.
   const split = body.includes('雪') ? bytes.indexOf(Buffer.from('雪')) + 1 : 1;
   request.write(bytes.subarray(0, split));
   return {

@@ -1,6 +1,3 @@
-// Actual built dashboard and service; synthetic signed owner identity, isolated data, loopback only.
-// Build web first, then run with server/node_modules/.bin/tsx --test scripts/acceptance-text-browser.test.ts.
-// Optional browser installation follows scripts/acceptance-browser.mjs; no production authentication bypass.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { once } from 'node:events';
@@ -234,7 +231,6 @@ test('text moves between two browser devices using the actual authenticated serv
       await page.screenshot({ path: path.join(artifacts, shot) });
     };
     const sender = await desktop.newPage();
-    // Count dashboard Text reads so manual Refresh can be tied to its own click, not a poll.
     await sender.addInitScript(() => {
       const fetch = window.fetch;
       (window as any).textReads = 0;
@@ -295,7 +291,6 @@ test('text moves between two browser devices using the actual authenticated serv
         await sender.unroute('**/api/texts');
       }
     }
-    // Owner's refinement: one navigation location and a quiet, recognisable koi surface.
     for (const page of [sender, receiver]) {
       assert.equal(
         await page.locator('.center .tabs, .text-intro').count(),
@@ -478,7 +473,6 @@ test('text moves between two browser devices using the actual authenticated serv
     await sender.locator('#text-draft').fill(link);
     await sender.locator('#text-send').click();
     await sender.locator('#text-items pre').filter({ hasText: link }).waitFor();
-    // Advance the shared 60-second scheduler without a minute of wall time.
     await receiver.clock.fastForward(60_000);
     await receiver
       .locator('#text-items pre')
@@ -567,7 +561,6 @@ test('text moves between two browser devices using the actual authenticated serv
       path: path.join(artifacts, 'text-touch-tablet-728.png'),
     });
     await receiver.setViewportSize({ width: 390, height: 844 });
-    // Open in a new tab; intercept only the external navigation, never contact that site.
     await phone.route('https://example.com/**', (route: any) =>
       route.fulfill({
         contentType: 'text/html',
@@ -590,14 +583,12 @@ test('text moves between two browser devices using the actual authenticated serv
           fullPage: true,
         });
     }
-    // Layout fixtures use the existing duplicate-transfer notice format, including an unbroken filename.
     for (const width of [861, 1000, 1100, 1440, 390]) {
       for (const name of [
         'chapter '.repeat(12) + 'handoff.txt',
         'x'.repeat(150) + '.txt',
       ]) {
         await sender.setViewportSize({ width, height: 1000 });
-        // A previous toast may already have expired; snapshot it without waiting for one.
         const previousNotice =
           (await sender.locator('#notice').elementHandles())[0] ?? null;
         await sender.locator('[data-text-copy]').click();
@@ -639,7 +630,6 @@ test('text moves between two browser devices using the actual authenticated serv
           });
       }
     }
-    // A visible toast follows resize without being recreated.
     await sender.setViewportSize({ width: 1440, height: 1000 });
     await sender.locator('[data-text-copy]').click();
     await proveToastCenter(sender);
@@ -656,7 +646,6 @@ test('text moves between two browser devices using the actual authenticated serv
       'resize keeps the same live toast node',
     );
     await sameToast.dispose();
-    // Other screens retain their existing viewport-centered notifications.
     await navigate(sender, 'inbox');
     await proveToastCenter(sender, false);
     await navigate(sender, 'text');
@@ -675,7 +664,6 @@ test('text moves between two browser devices using the actual authenticated serv
       await sender.evaluate(() => navigator.clipboard.readText()),
       link,
     );
-    // Denied clipboard on a phone still leaves an explicit native selection path.
     await receiver.evaluate(
       "Object.defineProperty(navigator, 'clipboard', {configurable:true,value:{writeText:()=>Promise.reject(new Error('Synthetic clipboard denial'))}})",
     );
@@ -736,7 +724,6 @@ test('text moves between two browser devices using the actual authenticated serv
         fullPage: true,
       });
     }
-    // The toolbar toggle stays available at the sidebar/transfer-panel breakpoint.
     await sender.setViewportSize({ width: 1000, height: 900 });
     await navigate(sender, 'transfers');
     assert.equal(await sender.locator('.top #nav-transfers').isVisible(), true);
@@ -961,7 +948,6 @@ test('text moves between two browser devices using the actual authenticated serv
       'Typing while deletion finishes',
     );
     await sender.locator('#notice').waitFor({ state: 'detached' });
-    // An unavailable host retains a draft and exposes a useful error.
     await sender.route('**/api/texts', (route: any) =>
       route.request().method() === 'POST'
         ? route.abort('failed')
@@ -980,13 +966,10 @@ test('text moves between two browser devices using the actual authenticated serv
       fullPage: true,
     });
     await sender.unroute('**/api/texts');
-    // A fresh receiver page keeps gesture proof separate from clipboard recovery.
     await receiver.reload();
     await receiver.locator('[data-text-copy]').waitFor();
-    // Start gesture proof with a fresh page after separately proving failed-send preservation.
     await sender.reload();
     await sender.locator('[data-text-copy]').waitFor();
-    // Real mouse input from the same row chrome used by Inbox (not a synthetic wheel).
     await sender.setViewportSize({ width: 1440, height: 1000 });
     const mouseSwipe = async (distance: number, capture = false) => {
       const row = sender.locator('#text-items article').first();
@@ -1051,7 +1034,6 @@ test('text moves between two browser devices using the actual authenticated serv
     });
     await sender.locator('[data-text-undo]').click();
     await sender.locator('[data-text-copy]').waitFor();
-    // A native phone touch swipe uses the same red reveal and Undo rhythm as Inbox.
     const pagesBeforeSwipes = phone.pages().length;
     const cdp = await phone.newCDPSession(receiver);
     const swipe = async (
@@ -1187,7 +1169,6 @@ test('text moves between two browser devices using the actual authenticated serv
     });
     await sender.locator('#refresh').click();
     await sender.locator('#text-items article').waitFor({ state: 'detached' });
-    // Swiping a plain note body and a desktop trackpad over wrapped text both work.
     await receiver
       .locator('#text-draft')
       .fill('A plain note for native swipe proof.');
@@ -1248,7 +1229,6 @@ test('text moves between two browser devices using the actual authenticated serv
       false,
       'native text selection never schedules deletion',
     );
-    // Keep the real selection: pressing non-selectable row chrome must clear it naturally.
     await mouseSwipe(220);
     await sender.locator('[data-text-undo]').waitFor();
     assert.equal(
@@ -1269,7 +1249,6 @@ test('text moves between two browser devices using the actual authenticated serv
     await sender.locator('#refresh').click();
     await sender.locator('#text-items article').waitFor({ state: 'detached' });
     await cdp.detach();
-    // The existing file shelf still uploads and lists files.
     await navigate(sender, 'inbox');
     await sender.locator('#picker').setInputFiles({
       name: 'handoff-proof.txt',
@@ -1280,7 +1259,6 @@ test('text moves between two browser devices using the actual authenticated serv
       .locator('#groups .row')
       .filter({ hasText: 'handoff-proof' })
       .waitFor();
-    // The upload opens Transfers and animates the .body grid; read both boxes in one frame.
     const chooseAlign = await sender.evaluate(() => {
       const [card, choose] = ['#composer', '#choose'].map((selector) =>
         document.querySelector<HTMLElement>(selector)!,
@@ -1343,7 +1321,6 @@ test('text moves between two browser devices using the actual authenticated serv
         Date.parse(deadlines.file.uploadedAt),
       30 * 86400000,
     );
-    // Compare against the actual Inbox morph, not a separately restyled imitation.
     await sender.locator('[data-del]').first().click();
     await sender.locator('[data-confirm]').first().click();
     assert.deepEqual(
@@ -1393,8 +1370,6 @@ test('text moves between two browser devices using the actual authenticated serv
           throw new Error(`Fixture send failed: ${response.status}`);
       }
     });
-    // Capture and bubble listeners measure only this real browser click's dispatch:
-    // a periodic poll cannot run between them. Retry if Refresh joins an in-flight read.
     let refreshRead = false;
     for (let attempt = 0; attempt < 10 && !refreshRead; attempt++) {
       await sender.locator('#refresh').click();
@@ -1403,7 +1378,6 @@ test('text moves between two browser devices using the actual authenticated serv
       );
     }
     assert.ok(refreshRead, 'manual Refresh itself starts a fresh Text read');
-    // Started after every fixture POST, that read alone can list all fifteen notes.
     await sender.locator('#text-items article').nth(14).waitFor();
     await sender.setViewportSize({ width: 1440, height: 1400 });
     await sender.evaluate(() => window.scrollTo(0, 0));
@@ -1441,8 +1415,6 @@ test('text moves between two browser devices using the actual authenticated serv
       path: path.join(artifacts, 'text-scrolled-1440.png'),
     });
     await sender.setViewportSize({ width: 1440, height: 1000 });
-    // Exercise the shared scheduler against real authenticated endpoints in both views.
-    // Fake browser time keeps cadence/recovery proof independent of wall-clock minutes.
     for (const view of ['inbox', 'text']) {
       await navigate(sender, view);
       const paths =
@@ -1472,7 +1444,6 @@ test('text moves between two browser devices using the actual authenticated serv
       sender.on('request', count);
       await sender.clock.fastForward(59_000);
       assert.equal(gets, 0, `${view} does not poll before 60 seconds`);
-      // AutoRefresh checks its deadline on a one-second ticker.
       await Promise.all([refreshed(), sender.clock.fastForward(2000)]);
       await sender.locator('#fresh.busy').waitFor({ state: 'detached' });
       assert.ok(
@@ -1521,7 +1492,6 @@ test('text moves between two browser devices using the actual authenticated serv
       path: path.join(artifacts, 'shared-refresh-recovered-1440.png'),
       fullPage: true,
     });
-    // Keep synthetic sessions alive to isolate shared content expiry beyond seven days.
     app.storage.db
       .prepare('UPDATE sessions SET expiresAt=?')
       .run(now + 31 * 86400000);

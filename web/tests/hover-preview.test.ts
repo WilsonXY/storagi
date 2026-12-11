@@ -1,7 +1,6 @@
 import { afterEach, expect, test, vi } from 'vitest';
 import { createHoverPreview, previewKind } from '../src/hover-preview';
 
-// Only the rows and the preview box: no dashboard, listing or request module.
 let dispose = () => {};
 afterEach(() => {
   dispose();
@@ -96,7 +95,6 @@ test('a text read that fails shows nothing and is tried again only once the mous
   await hover('notes.md');
   expect(fetcher).toHaveBeenCalledTimes(1);
   expect(box.hidden).toBe(true);
-  // Resting on the same name does not read it again.
   await hover('notes.md');
   expect(fetcher).toHaveBeenCalledTimes(1);
   leave();
@@ -146,7 +144,6 @@ test('a long press is dropped when a row gesture starts during it, and a row bei
   vi.advanceTimersByTime(1);
   expect(fetcher).toHaveBeenCalledTimes(1);
   leave();
-  // Counting down: neither the read one nor one never read previews or reads.
   state.counting.add('notes.md');
   state.counting.add('todo.md');
   await hover('notes.md');

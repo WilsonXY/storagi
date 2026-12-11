@@ -1,6 +1,3 @@
-// scripts/deploy.sh, scripts/storagi-promote and scripts/verify-release.sh against a temporary
-// tree, a fixture origin and PATH shims. Never touches the real runtime, sudo, systemd or network.
-// Run: server/node_modules/.bin/tsx --test scripts/deploy.test.ts
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawn, spawnSync } from 'node:child_process';
@@ -52,7 +49,7 @@ const user = userInfo().username,
   uid = process.getuid!(),
   gid = process.getgid!();
 const promoteSrc = readFileSync(`${repo}/scripts/storagi-promote`, 'utf8');
-const staged: Record<string, string> = {}; // tag -> a staging dir built by scripts/deploy.sh
+const staged: Record<string, string> = {};
 let configJs = '',
   count = 0;
 
@@ -66,7 +63,6 @@ const write = (file: string, text: string, mode = 0o644) => {
   writeFileSync(file, text, { mode });
 };
 
-// The installed helper's path constants and what a test copy sets them to: the only lines that differ.
 function promoteCopy(c: {
   opt: string;
   backups: string;
@@ -99,10 +95,8 @@ function promoteCopy(c: {
   return out.join('\n');
 }
 
-// Tiny project: trivial setup/check producing the release layout, plus the real scripts and unit.
 before(() => {
   const src = `${base}/src`;
-  // The real compiled server/src/config.ts, so the config gate runs the app's own rules.
   sh(repo, `server/node_modules/.bin/tsc -p server --outDir '${base}/tsc'`);
   configJs = readFileSync(`${base}/tsc/src/config.js`, 'utf8');
   const pkg = (check: string) =>
@@ -115,7 +109,6 @@ before(() => {
     `${src}/build.sh`,
     [
       'mkdir -p server/dist/src server/node_modules/better-sqlite3 server/node_modules/.bin web/dist web/node_modules/vite node_modules/prettier',
-      // Tags from before the CLI have no cli/.
       'if [ -f cli/package.json ]; then mkdir -p cli/dist cli/node_modules/tus-js-client && echo "console.log(2)" > cli/dist/storagi.js && echo dev > cli/node_modules/tus-js-client/index.js && echo \'{"name":"tus-js-client","version":"1.0.0"}\' > cli/node_modules/tus-js-client/package.json; fi',
       'echo "console.log(1)" > server/dist/src/main.js',
       'cp server/src/config.js server/dist/src/config.js',
@@ -141,13 +134,11 @@ before(() => {
       readFileSync(`${repo}/scripts/${s}`, 'utf8'),
       0o755,
     );
-  // Until v1.0.0 the fixture is a release from before the CLI: no cli/, and its own check doesn't hash one.
   write(
     `${src}/scripts/verify-release.sh`,
     verify.replace(' cli/storagi.tgz)', ')'),
     0o755,
   );
-  // Same unit, but the native check and NODE stamp use the node running these tests.
   write(
     `${src}/deploy/storagi.service`,
     readFileSync(`${repo}/deploy/storagi.service`, 'utf8').replaceAll(
@@ -174,7 +165,6 @@ before(() => {
     git checkout -q -b side && echo side > side.txt && git add side.txt && git commit -qm side && git tag v9.9.9 && git checkout -q main
     git push -q origin main v0.0.1 v0.9.0 v1.0.0 v1.1.0 v9.9.9`,
   );
-  // Staging dirs exactly as scripts/deploy.sh hands them to the helper, kept by a capturing sudo.
   const b = fixture('https://example.invalid', { bare: true });
   mkdirSync(`${base}/staged`);
   writeFileSync(`${b.state}/capture`, `${base}/staged`);
@@ -234,12 +224,10 @@ function fixture(
     }),
     0o755,
   );
-  // The owner-installed unit, pointing at this tree.
   const unitText = readFileSync(`${repo}/deploy/storagi.service`, 'utf8')
     .replaceAll('/opt/storagi', opt)
     .replaceAll('/usr/bin/node', process.execPath);
   write(unit, unitText);
-  // Double-quoted like the live file; systemd strips one pair of matching quotes.
   write(
     envFile,
     `PUBLIC_ORIGIN="${publicOrigin}"\nGOOGLE_CLIENT_ID="client.example.invalid"\nGOOGLE_CLIENT_SECRET="${secret}"\nOWNER_GOOGLE_SUB="1234567890"\nPORT="18787"\nDATA_DIR="${data}"\n`,
@@ -248,13 +236,9 @@ function fixture(
   write(`${data}/storagi.sqlite`, 'db bytes\n', 0o600);
   write(`${data}/storagi.sqlite-wal`, 'wal bytes\n', 0o600);
   write(`${data}/objects/owner-file`, 'owner object\n', 0o600);
-  // Shims know their paths: the helper passes no environment on.
   const shim = (name: string, body: string) =>
     write(`${bin}/${name}`, `#!/bin/sh\nSTATE='${state}'\n${body}`, 0o755);
-  // The fake service runs while its sleep is alive. kill -0 also succeeds for a killed sleep nobody has
-  // reaped yet (a zombie): orphans are reaped at once under a desktop user manager but can linger on CI.
   const alive = `[ -f "$STATE/pid" ] && grep -qs '^[0-9]* (sleep) [^Z]' "/proc/$(cat "$STATE/pid")/stat"`;
-  // Fake system manager: the "service" is a sleep whose cwd is current/server; start runs the unit's ExecStartPre.
   shim(
     'systemctl',
     `echo "$*" >> "$STATE/systemctl.log"
@@ -275,10 +259,7 @@ case "$1" in
 esac
 `,
   );
-  // Fake app: 200 for / and 401 for /api/session while running, unless its cwd matches $STATE/bad.
-  // Like server/src/app.ts it answers 400 unless Host is the PUBLIC_ORIGIN authority (WHATWG URL host).
   writeFileSync(`${state}/host`, new URL(publicOrigin).host);
-  // Health checks must ignore any ~/.curlrc (-q, which curl only honours first).
   shim(
     'curl',
     `[ "$1" = -q ] || { echo 000; exit 2; }
@@ -291,8 +272,6 @@ if [ -f "$STATE/bad" ]; then case "$cwd" in *"$(cat "$STATE/bad")"*) echo 500; e
 case "$url" in */api/session) echo 401 ;; */) echo 200 ;; *) echo 404 ;; esac
 `,
   );
-  // Fake sockets: listener while the service runs; established connections from $STATE/busy.
-  // $STATE/ss-fails fails every call, $STATE/ss-listen-fails only listener queries, with no output.
   shim(
     'ss',
     `[ -f "$STATE/ss-fails" ] && exit 1
@@ -307,8 +286,6 @@ if [ "$1" = prune ]; then echo "$* in $PWD" >> "$STATE/npm.log"; exit 0; fi
 exec ${JSON.stringify(realNpm)} "$@"
 `,
   );
-  // Fake sudo: only the helper, by its installed path. Like a permissive sudo rule it passes the
-  // caller's environment through, so the helper's own clean-up is what the tests see.
   shim(
     'sudo',
     `echo "$*" >> "$STATE/sudo.log"
@@ -321,7 +298,6 @@ export SUDO_UID="\${FAKE_SUDO_UID-${uid}}" SUDO_GID=${gid}
 exec '${bash}' -p '${promote}' "$@"
 `,
   );
-  // Fake privilege drop: logs its arguments, then runs the command as the test user.
   shim(
     'setpriv',
     `echo "$*" >> "$STATE/setpriv.log"
@@ -330,10 +306,6 @@ while [ "$1" != -- ]; do shift; done; shift
 exec "$@"
 `,
   );
-  // Fake transient unit: a clean environment loaded from EnvironmentFile (shell quoting stands in
-  // for systemd's, fine for these values), the command run in WorkingDirectory with stdin/stdout.
-  // $STATE/config-hangs: a config check that never finishes. systemd stops it at RuntimeMaxSec and
-  // systemd-run exits 1; unbounded, it stands in for the hang by finishing normally.
   shim(
     'systemd-run',
     `echo "$*" | tr '\\n' ' ' >> "$STATE/systemd-run.log"; echo >> "$STATE/systemd-run.log"
@@ -360,7 +332,6 @@ cd "$dir" && exec env -i sh -c 'set -a; [ -z "$0" ] || . "$0"; set +a; exec "$@"
   };
   let prev = '';
   if (!o.bare) {
-    // The running release: a stamped staging copied in as the helper would, read-only.
     prev = `${opt}/releases/${path.basename(staged['v1.0.0'])}`;
     sh(
       dir,
@@ -412,7 +383,6 @@ cd "$dir" && exec env -i sh -c 'set -a; [ -z "$0" ] || . "$0"; set +a; exec "$@"
       if (r.error) throw r.error;
       return finish(r);
     },
-    // The helper as sudo runs it, with extra caller environment and optionally another cwd.
     promote: (args: string[], extra: Record<string, string> = {}, cwd = dir) =>
       finish(
         spawnSync(`${bin}/sudo`, ['/usr/local/sbin/storagi-promote', ...args], {
@@ -440,7 +410,6 @@ cd "$dir" && exec env -i sh -c 'set -a; [ -z "$0" ] || . "$0"; set +a; exec "$@"
           resolve(finish({ status, stdout, stderr })),
         );
       }),
-    // A private copy of a deploy.sh staging dir, as the helper receives it.
     stage: (tag: string) => {
       const s = `${stagingRoot}/${path.basename(staged[tag])}`;
       sh(dir, `cp -a '${staged[tag]}' '${s}'`);
@@ -468,7 +437,6 @@ cd "$dir" && exec env -i sh -c 'set -a; [ -z "$0" ] || . "$0"; set +a; exec "$@"
 }
 type Fixture = ReturnType<typeof fixture>;
 
-// Path → mode plus content hash or link target.
 function snapshot(dirs: string[]) {
   const out: Record<string, string> = {};
   const walk = (p: string) => {
@@ -486,7 +454,6 @@ function snapshot(dirs: string[]) {
   dirs.forEach(walk);
   return out;
 }
-// Replace (or with null remove) one KEY= line of the fixture environment.
 function setEnv(f: Fixture, key: string, value: string | null) {
   const lines = readFileSync(f.envFile, 'utf8')
     .split('\n')
@@ -496,7 +463,6 @@ function setEnv(f: Fixture, key: string, value: string | null) {
     [...(value === null ? [] : [`${key}=${value}`]), ...lines].join('\n'),
   );
 }
-// Replace the running release's config.js (release code the helper must not trust).
 function prevConfig(f: Fixture, js: string) {
   const file = `${f.prev}/server/dist/src/config.js`;
   chmodSync(path.dirname(file), 0o755);
@@ -528,7 +494,6 @@ test('a test copy of the helper differs from the installed one only in its path 
   const orig = promoteSrc.split('\n');
   assert.equal(copy.length, orig.length);
   assert.equal(copy.filter((l, i) => l !== orig[i]).length, 8);
-  // bash -p: no BASH_ENV, SHELLOPTS or exported functions. Tests run it with bash -p explicitly.
   assert.equal(orig[0], '#!/bin/bash -p');
 });
 
@@ -580,7 +545,6 @@ test(
     assert.match(m.BUILT_AT, /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ$/);
     assert.match(m.CONTENT_SHA256, /^[0-9a-f]{64}$/);
     assert.equal(name.slice(-16), m.BUILT_AT.replace(/[-:]/g, ''));
-    // Built and pruned in the caller's staging dir, which is gone afterwards; the helper got its path by sudo.
     assert.ok(
       readFileSync(`${f.state}/npm.log`, 'utf8')
         .split('\n')
@@ -591,7 +555,6 @@ test(
       f.log('sudo.log'),
       `/usr/local/sbin/storagi-promote ${staging}\n`,
     );
-    // The staging dir is read as the caller; the database files only as storagi (read, then compared).
     const asStoragi = (file: string) =>
       `--reuid=storagi --regid=storagi --clear-groups -- cat -- ${f.data}/${file}\n`;
     assert.equal(
@@ -601,7 +564,6 @@ test(
           .map((file) => asStoragi(file).repeat(2))
           .join(''),
     );
-    // Owner-owned (root when installed), read-only, readable, no setuid bits; dev dependencies gone.
     assert.equal(lstatSync(release).mode & 0o7777, 0o555);
     assert.equal(
       lstatSync(`${release}/server/dist/src/main.js`).mode & 0o7777,
@@ -618,7 +580,6 @@ test(
       lstatSync(`${release}/server/node_modules/.bin/fake`).isSymbolicLink(),
     );
     assert.ok(!existsSync(`${release}/web/node_modules`));
-    // The CLI is packed, versioned as the tag, and is all that is left of cli/; the checkout keeps its dev version.
     assert.deepEqual(readdirSync(`${release}/cli`), ['storagi.tgz']);
     assert.equal(
       JSON.parse(
@@ -631,7 +592,6 @@ test(
     );
     const packed = sh(f.dir, `tar -tzf '${release}/cli/storagi.tgz'`);
     assert.match(packed, /^package\/dist\/storagi\.js$/m);
-    // Its dependencies are bundled from the build's install, not fetched at install time.
     assert.match(packed, /^package\/node_modules\/tus-js-client\/index\.js$/m);
     assert.equal(
       JSON.parse(readFileSync(`${f.clone}/cli/package.json`, 'utf8')).version,
@@ -640,14 +600,12 @@ test(
     assert.ok(!existsSync(`${release}/node_modules`));
     assert.equal(f.serviceCwd(), `${release}/server`);
     assert.match(f.log('prestart.log'), /verify-release: v1\.1\.0 .* ok/);
-    // The installed unit is never written; no daemon-reload; the system manager, not a user manager.
     assert.equal(readFileSync(f.unit, 'utf8'), f.unitText);
     assert.match(
       f.systemctl(),
       /^stop storagi\.service\n(.*\n)*start storagi\.service\n/m,
     );
     assert.doesNotMatch(f.systemctl(), /daemon-reload|--user|enable|link/);
-    // Database backup only (no objects, no unit), private, identical.
     const backup = `${f.backups}/${name}`;
     assert.equal(lstatSync(backup).mode & 0o777, 0o700);
     assert.deepEqual(readdirSync(backup).sort(), [
@@ -661,15 +619,12 @@ test(
       );
       assert.equal(lstatSync(`${backup}/${file}`).mode & 0o777, 0o600);
     }
-    // Pruning: newest three plus previous kept; the read-only oldest removed; three newest backups kept.
     assert.deepEqual(
       readdirSync(`${f.opt}/releases`).sort(),
       [path.basename(f.prev), name, 'v0.2.0-old2', 'v0.3.0-old3'].sort(),
     );
     assert.deepEqual(readdirSync(f.backups).sort(), ['b3', 'b4', name].sort());
     assert.ok(existsSync(`${f.data}/objects/owner-file`));
-    // Release code ran only as storagi (config check of the running and the new release, verify-release);
-    // the copy ran as root without capabilities, writing only the new release.
     const runs = f
       .log('systemd-run.log')
       .trimEnd()
@@ -694,7 +649,6 @@ test(
       runs[3],
     );
 
-    // verify-release: passes on the fresh release (default resolves its own release), fails on tampering.
     const ok = f.verify(release);
     assert.equal(ok.status, 0, ok.stderr);
     const copy = (label: string) => {
@@ -731,7 +685,6 @@ test(
     bad = f.verify(release, relinked);
     assert.notEqual(bad.status, 0);
     assert.match(bad.stderr, /CONTENT_SHA256/);
-    // A link leaving the release, or dangling, fails even when the manifest was stamped with it.
     for (const target of [`${f.dir}/outside`, 'missing']) {
       writeFileSync(`${f.dir}/outside`, 'outside\n');
       const linked = relink(`link-${target.length}`, target);
@@ -775,7 +728,6 @@ test(
     bad = f.verify(release, empty);
     assert.notEqual(bad.status, 0);
     assert.match(bad.stderr, /NODE/);
-    // A second deploy keeps the first as previous and prunes the older one.
     const again = f.run('v1.0.0');
     assert.equal(again.status, 0, again.out);
     const second = path.basename(readlinkSync(`${f.opt}/current`));
@@ -784,7 +736,6 @@ test(
       readdirSync(`${f.opt}/releases`).sort(),
       [name, second, 'v0.3.0-old3'].sort(),
     );
-    // Rolling back to a tag from before the CLI works: it ships no cli/.
     const before = f.run('v0.9.0');
     assert.equal(before.status, 0, before.out);
     const third = readlinkSync(`${f.opt}/current`);
@@ -801,7 +752,6 @@ test(
       r = f.promote([f.stage('v1.1.0')]);
     assert.equal(r.status, 0, r.out);
     const release = releaseOf(f);
-    // A find that lists everything but exits 1 when its arguments contain $FIND_FAILS.
     const bin = `${f.dir}/find-bin`;
     write(
       `${bin}/find`,
@@ -834,7 +784,6 @@ test(
   'deploy.sh refusals build nothing and never call sudo',
   { timeout: 120000 },
   async (t) => {
-    // Exit 75: try again later (origin unreachable or main moved on); exit 1 otherwise.
     type Case = [string, (f: Fixture) => void, string[], RegExp, number?];
     const failingGit = (f: Fixture, call: string) => {
       write(
@@ -894,14 +843,12 @@ test(
         /not pushed to origin/,
       ],
       ['a failing check', () => {}, ['v0.0.1'], /building v0\.0\.1/],
-      // Any failing build step is exit 1, so it never reads as 2, 3 or 75.
       [
         'a build step exiting 3',
         (f) => writeFileSync(`${f.state}/npm-exits-3`, ''),
         ['v1.1.0'],
         /building v1\.1\.0/,
       ],
-      // The caller's content hash refuses a link leaving the release before anything is handed over.
       [
         'a symlink leaving the release',
         (f) => {
@@ -931,8 +878,6 @@ test(
   'helper refusals leave production and the staging dir untouched',
   { timeout: 300000 },
   async (t) => {
-    // arrange returns the helper's arguments (default: the staging dir) and optional caller environment.
-    // Busy refusals (open connections, the deploy lock) exit 75, try again later; others exit 1.
     type Case = [
       string,
       (
@@ -1092,13 +1037,11 @@ test(
         (f) => setEnv(f, 'PUBLIC_ORIGIN', '"https://example.invalid'),
         /config check/,
       ],
-      // config.ts compares the untrimmed value with the canonical origin, so padding would stop the app.
       [
         'space inside quoted PUBLIC_ORIGIN',
         (f) => setEnv(f, 'PUBLIC_ORIGIN', '"https://example.invalid "'),
         /PUBLIC_ORIGIN/,
       ],
-      // Stage58: forms a bash pattern accepted but the app's URL canonicalization rejects.
       ...[
         'https://Example.invalid',
         'https://example.invalid:443',
@@ -1117,7 +1060,6 @@ test(
         },
         /DATA_DIR must be/,
       ],
-      // Release code chooses what the config check prints; root only accepts a port, a host and the fixed database.
       [
         'release code printing a port that is not a number',
         (f) => lying(f, '', "'80@other.invalid/'"),
@@ -1153,7 +1095,6 @@ test(
           mkdirSync(`${f.backups}/${path.basename(src)}`, { recursive: true }),
         /exists/,
       ],
-      // After the copy: the new release is removed again.
       [
         'a FIFO in the release',
         (f, src) =>
@@ -1371,8 +1312,6 @@ test(
   'a signal after a failed stop does not skip the restart',
   { timeout: 60000 },
   () => {
-    // The stop kills the service but reports failure; a DEBUG hook then sends TERM
-    // before every top-level command once phase has left cutover.
     const f = fixture('https://example.invalid', {
       inject:
         "trap '[[ ${phase-} == cutover ]] && armed_=1; [[ ${armed_-} && -z ${phase-x} ]] && kill -TERM $$' DEBUG",
@@ -1494,7 +1433,6 @@ test(
   'the backup uses the DATA_DIR the app resolves',
   { timeout: 120000 },
   async (t) => {
-    // JavaScript .trim() drops more than spaces: a database also sits in the untrimmed directory.
     for (const [label, pad] of [
       ['space', ' '],
       ['NBSP', '\u00a0'],
@@ -1514,7 +1452,6 @@ test(
           'db bytes\n',
         );
       });
-    // storage.ts uses path.join, which drops link/.. lexically; the shell would follow the link first.
     await t.test('symlink then ..', () => {
       const f = fixture(),
         other = `${path.dirname(f.data)}/elsewhere`;
@@ -1581,7 +1518,6 @@ test(
   'the auto-deploy account only upgrades, checked under the deploy lock; the owner may deploy any tag',
   { timeout: 120000 },
   async (t) => {
-    // A v1.0.0 staging dir under a new name: the running release already uses the original one.
     const again = (f: Fixture) => {
       const src = f.stage('v1.0.0'),
         p = `${path.dirname(src)}/${path.basename(src).replace(/-\d{8}T\d{6}Z$/, '-20991231T000000Z')}`;

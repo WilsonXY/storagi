@@ -1,12 +1,7 @@
 #!/usr/bin/env bash
-# Start-time gate (ExecStartPre): refuse a release that scripts/deploy.sh did not stamp, or that changed since.
-# Usage: verify-release.sh [release-dir]       (default: the release containing this script)
-#        verify-release.sh --print-hash <dir>  (content hash, used by scripts/deploy.sh)
 set -euo pipefail
 die() { echo "verify-release: $*" >&2; exit 1; }
 
-# One sha256 over sorted relative paths with file hashes, and symlinks by target.
-# Every symlink must resolve inside the release: content behind an outside or dangling link is not hashed.
 content_hash() {
   local paths=(server/dist server/node_modules server/package.json server/package-lock.json web/dist cli/storagi.tgz) p top
   for p in "${paths[@]}"; do [[ -e $p ]] || die "missing $p"; done
@@ -15,7 +10,6 @@ content_hash() {
     [[ $(readlink -e -- "$p") == "$top"/* ]] || die "symlink $p points outside the release or is dangling"
   done < <(find "${paths[@]}" -type l -print0)
   wait $! || die "could not list symlinks"
-  # && and the caller's status check: errexit is off inside $(...).
   {
     find "${paths[@]}" -type f -print0 | LC_ALL=C sort -z | xargs -0r sha256sum -- &&
     find "${paths[@]}" -type l -printf '%p -> %l\n' | LC_ALL=C sort

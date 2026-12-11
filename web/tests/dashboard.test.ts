@@ -371,7 +371,6 @@ test('download without a picker remains a plain browser link', async () => {
   const a = document.querySelector<HTMLAnchorElement>('[data-dl="new-id"]')!;
   expect(a.getAttribute('href')).toBe('/api/files/new-id/download');
   expect(a.hasAttribute('download')).toBe(true);
-  // Suppress jsdom navigation after observing the app's handler; it must leave the default action intact.
   let prevented = true;
   const handler = (e: MouseEvent) => {
     prevented = e.defaultPrevented;
@@ -425,7 +424,6 @@ test('direct checkbox clicks stay checked and shift selection selects a range', 
   const box = document.querySelector<HTMLInputElement>(
     '[data-id="new-id"] .check',
   )!;
-  // Checked before any microtask: a real click runs them before the browser restores a cancelled box.
   box.click();
   expect(box.checked).toBe(true);
   box.click();
@@ -643,7 +641,6 @@ test('leaving the page sends pending deletes at once, inline and folded bulk, so
   ]);
   for (const c of sent)
     expect(c[1]).toEqual(expect.objectContaining({ keepalive: true }));
-  // Restored from the back/forward cache before the DELETEs answer: no Undo that can no longer undo.
   await vi.advanceTimersByTimeAsync(10_000);
   expect(deletes(fetcher)).toHaveLength(3);
   expect(document.querySelector('[data-undo]')).toBeNull();
@@ -1195,7 +1192,6 @@ test('confirming a delete in the middle of a drag-select drops that row from the
 test('on touch, a quick second tap on a row paints from it; a slow one or a button tap first does not', async () => {
   vi.useFakeTimers();
   await mount();
-  // Rows 60 px tall from y=700; jsdom's innerHeight is 768, so both rows sit in the bottom edge-scroll band.
   vi.spyOn(Element.prototype, 'getBoundingClientRect').mockImplementation(
     function (this: Element) {
       const top = 700 + rows().indexOf(this as HTMLElement) * 60;
@@ -1233,7 +1229,6 @@ test('on touch, a quick second tap on a row paints from it; a slow one or a butt
   touch(window, 'pointermove', 790);
   touch(window, 'pointerup', 790);
   expect(count()).toBe('2');
-  // A double tap without a drag toggles one row, even in the edge band: edge scrolling waits for a drag.
   scroll.mockClear();
   tap(name(1), 790);
   await vi.advanceTimersByTimeAsync(150);
@@ -1288,7 +1283,6 @@ test('a mouse resting on an image row previews it once loaded, reuses it, and th
     groups = document.querySelector('#groups')!;
   const tip = (id: string) =>
     document.querySelector(`[data-id="${id}"] strong`)!.getAttribute('title');
-  // The name tooltip would cover the preview, so only rows without one keep it.
   expect(tip('img-id')).toBeNull();
   expect(tip('new-id')).toBe('archive.zip');
   const move = (
@@ -1308,14 +1302,12 @@ test('a mouse resting on an image row previews it once loaded, reuses it, and th
   move('new-id');
   move('img-id', 'touch');
   move('img-id', 'mouse', 1);
-  // The rest of the row, outside the name, shows nothing.
   move('img-id', 'mouse', 0, '.cell.size');
   vi.advanceTimersByTime(1000);
   expect(images).toHaveLength(0);
   move('img-id');
   vi.advanceTimersByTime(100);
   expect(images).toHaveLength(0);
-  // A placeholder shows once the mouse has rested 0.2 s, before the load starts.
   vi.advanceTimersByTime(99);
   expect(box.hidden).toBe(true);
   vi.advanceTimersByTime(1);
@@ -1330,7 +1322,6 @@ test('a mouse resting on an image row previews it once loaded, reuses it, and th
   expect(box.firstElementChild).toBe(images[0]);
   groups.dispatchEvent(new Event('pointerleave'));
   expect(box.hidden).toBe(true);
-  // A preview already loaded shows without the placeholder.
   move('img-id');
   vi.advanceTimersByTime(299);
   expect(box.hidden).toBe(true);
@@ -1399,7 +1390,6 @@ test('a finger held still on a name previews it above the finger until it lifts 
         button: 0,
       }),
     );
-  // Only the name cell, as with the mouse.
   touch('pointerdown', 100, '.cell.size');
   vi.advanceTimersByTime(1000);
   expect(images).toHaveLength(0);
@@ -1408,44 +1398,36 @@ test('a finger held still on a name previews it above the finger until it lifts 
   touch('pointerdown');
   vi.advanceTimersByTime(400);
   expect(images).toHaveLength(0);
-  // A finger never rests perfectly still: a small wobble keeps the press.
   touch('pointermove', 104);
   vi.advanceTimersByTime(99);
   expect(box.hidden).toBe(true);
   vi.advanceTimersByTime(1);
   expect(images).toHaveLength(1);
-  // The same placeholder as the mouse's shows while it loads, so the press visibly did something.
   expect(box.firstElementChild?.className).toBe('preview-skeleton');
   images[0].dispatchEvent(new Event('load'));
   expect(box.firstElementChild).toBe(images[0]);
-  // Above the finger, so the hand does not cover it.
   expect(box.style.top).toBe('44px');
   touch('pointermove', 104);
   expect(box.hidden).toBe(false);
-  // Lifting the finger ends the press (a touch sends pointerleave after pointerup).
   groups.dispatchEvent(new Event('pointerleave'));
   expect(box.hidden).toBe(true);
-  // Moving away, to scroll or swipe, hides it too.
   touch('pointerdown');
   vi.advanceTimersByTime(500);
   expect(box.hidden).toBe(false);
   touch('pointermove', 120);
   expect(box.hidden).toBe(true);
-  // A quick tap shows nothing.
   touch('pointerdown');
   vi.advanceTimersByTime(200);
   touch('pointerup');
   groups.dispatchEvent(new Event('pointerleave'));
   vi.advanceTimersByTime(100);
   expect(box.hidden).toBe(true);
-  // A second touch straight after a tap selects by dragging, so holding it still shows no preview.
   touch('pointerdown');
   vi.advanceTimersByTime(1000);
   expect(box.hidden).toBe(true);
   touch('pointerup');
   groups.dispatchEvent(new Event('pointerleave'));
   vi.advanceTimersByTime(1000);
-  // The whole name column counts, the full height of the row: the details line under the name on a phone, and the row's own padding beside it.
   const name = document.querySelector('[data-id="img-id"] .name')!;
   name.getBoundingClientRect = () => new DOMRect(50, 0, 200, 20);
   for (const [part, x, shows] of [
@@ -1461,7 +1443,6 @@ test('a finger held still on a name previews it above the finger until it lifts 
     groups.dispatchEvent(new Event('pointerleave'));
     vi.advanceTimersByTime(400);
   }
-  // In a short landscape window with no room above the finger, the preview stays on screen below it.
   const height = innerHeight;
   Object.defineProperty(window, 'innerHeight', {
     value: 390,
@@ -1526,18 +1507,15 @@ test('image previews follow the list: one load at a time, and stale or dismissed
     move(id);
     vi.advanceTimersByTime(400);
   };
-  // Leaving before the load finishes and coming back reuses the same load.
   hover('a');
   groups.dispatchEvent(new Event('pointerleave'));
   hover('a');
   expect(images).toHaveLength(1);
-  // Moving to another image cancels the unfinished one.
   hover('b');
   expect(images).toHaveLength(2);
   expect(images[0].hasAttribute('src')).toBe(false);
   images[1].dispatchEvent(new Event('load'));
   expect(box.hidden).toBe(false);
-  // Escape dismisses it, and resting on the same row does not reopen it.
   window.dispatchEvent(
     new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }),
   );
@@ -1547,17 +1525,14 @@ test('image previews follow the list: one load at a time, and stale or dismissed
   hover('a');
   hover('b');
   expect(box.hidden).toBe(false);
-  // A horizontal wheel swipe hides it.
   groups.dispatchEvent(new Event('wheel'));
   expect(box.hidden).toBe(true);
   hover('b');
   expect(box.hidden).toBe(false);
-  // A refresh that removes the hovered file hides its preview.
   files = files.filter((f) => f.id !== 'b');
   click('#refresh');
   await tick();
   expect(box.hidden).toBe(true);
-  // A load that finishes after its file left the list never shows.
   hover('a');
   const late = images.at(-1)!;
   files = files.filter((f) => f.id !== 'a');
@@ -1565,7 +1540,6 @@ test('image previews follow the list: one load at a time, and stale or dismissed
   await tick();
   late.dispatchEvent(new Event('load'));
   expect(box.hidden).toBe(true);
-  // Opening Settings hides the preview.
   files = [photo('c'), ...listing.files];
   click('#refresh');
   await tick();
@@ -1620,7 +1594,6 @@ test('image previews retry after a failed load, hide when rows move, cancel for 
     );
     vi.advanceTimersByTime(400);
   };
-  // A failed preview falls back to the original once; a failed original is retried once the mouse comes back to the row.
   hover('a');
   images[0].dispatchEvent(new Event('error'));
   expect(images[0].getAttribute('src')).toBe('/api/files/a/download');
@@ -1633,13 +1606,11 @@ test('image previews retry after a failed load, hide when rows move, cancel for 
   expect(images).toHaveLength(2);
   images[1].dispatchEvent(new Event('load'));
   expect(box.hidden).toBe(false);
-  // Moving to a cached image cancels the unfinished load of another one.
   hover('b');
   expect(images).toHaveLength(3);
   hover('a');
   expect(box.hidden).toBe(false);
   expect(images[2].hasAttribute('src')).toBe(false);
-  // A second Escape keeps the preview dismissed on the same row.
   for (let i = 0; i < 2; i++)
     window.dispatchEvent(
       new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }),
@@ -1649,12 +1620,10 @@ test('image previews retry after a failed load, hide when rows move, cancel for 
   hover('b');
   hover('a');
   expect(box.hidden).toBe(false);
-  // A refresh that inserts a row above moves the hovered file away from the cursor.
   files = [photo('c', 20), ...files];
   click('#refresh');
   await tick();
   expect(box.hidden).toBe(true);
-  // A refresh that changes nothing keeps it.
   hover('a');
   expect(box.hidden).toBe(false);
   click('#refresh');
@@ -1724,7 +1693,6 @@ test('a failed image or video preview falls back to the original download and sh
   expect(images[0].getAttribute('src')).toBe('/api/files/pic/preview');
   images[0].dispatchEvent(new Event('error'));
   expect(images[0].getAttribute('src')).toBe('/api/files/pic/download');
-  // The placeholder stays while the original loads.
   expect(box.firstElementChild?.className).toBe('preview-skeleton');
   images[0].dispatchEvent(new Event('load'));
   expect(box.firstElementChild).toBe(images[0]);
@@ -1807,16 +1775,13 @@ test('videos preview a muted loop of their first seconds, and text files their f
   expect(box.hidden).toBe(false);
   expect(box.firstElementChild).toBe(video);
   expect(play).toHaveBeenCalled();
-  // Only the first few seconds play, over and over.
   Object.defineProperty(video, 'currentTime', { value: 3.2, writable: true });
   video.dispatchEvent(new Event('timeupdate'));
   expect(video.currentTime).toBe(0);
-  // Hiding stops the video and its download.
   groups.dispatchEvent(new Event('pointerleave'));
   expect(box.hidden).toBe(true);
   expect(video.hasAttribute('src')).toBe(false);
   expect(box.querySelector('video')).toBeNull();
-  // Text: the first 4 KiB as a range, shown as plain text, first lines only.
   hover('notes-id');
   await tick();
   const call = fetcher.mock.calls.find(
@@ -1828,7 +1793,6 @@ test('videos preview a muted loop of their first seconds, and text files their f
   expect(pre.querySelector('b')).toBeNull();
   expect(pre.textContent!.split('\n')).toHaveLength(16);
   expect(pre.textContent).toContain('<b>line 2</b>');
-  // A text preview is kept, so coming back does not fetch it again.
   groups.dispatchEvent(new Event('pointerleave'));
   hover('notes-id');
   await tick();
@@ -1868,7 +1832,6 @@ test('a video still loading stops when hidden, a cancelled text read cannot untr
       await held;
       return new Response('late text', { status: 206 });
     }
-    // A server that ignores the range and sends 12 000 bytes of three-byte characters.
     if (String(url) === '/api/files/wide-id/download')
       return new Response('€'.repeat(4000), { status: 200 });
     return new Response(
@@ -1901,12 +1864,10 @@ test('a video still loading stops when hidden, a cancelled text read cannot untr
     );
     vi.advanceTimersByTime(400);
   };
-  // Leaving a video before it loads stops its download.
   hover('clip-id');
   expect(videos[0].loop).toBe(true);
   groups.dispatchEvent(new Event('pointerleave'));
   expect(videos[0].hasAttribute('src')).toBe(false);
-  // A text read finishing after it was cancelled does not untrack the video that replaced it.
   hover('slow-id');
   hover('clip-id');
   release();
@@ -1914,7 +1875,6 @@ test('a video still loading stops when hidden, a cancelled text read cannot untr
   expect(box.firstElementChild?.className).toBe('preview-skeleton');
   groups.dispatchEvent(new Event('pointerleave'));
   expect(videos[1].hasAttribute('src')).toBe(false);
-  // 6 s after a video starts loading, it freezes on its current frame and its download stops.
   vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue(null);
   hover('clip-id');
   const capped = videos[2];
@@ -1927,16 +1887,13 @@ test('a video still loading stops when hidden, a cancelled text read cannot untr
   expect(box.hidden).toBe(false);
   expect(box.firstElementChild?.tagName).toBe('CANVAS');
   groups.dispatchEvent(new Event('pointerleave'));
-  // One still loading at 6 s is dropped without a preview.
   hover('clip-id');
   vi.advanceTimersByTime(6000);
   expect(videos[3].hasAttribute('src')).toBe(false);
-  // Its placeholder goes with it.
   expect(box.hidden).toBe(true);
   videos[3].dispatchEvent(new Event('loadeddata'));
   expect(box.hidden).toBe(true);
   groups.dispatchEvent(new Event('pointerleave'));
-  // A video that fails while loading cannot cancel the cap of the next one.
   hover('clip-id');
   vi.advanceTimersByTime(1000);
   videos[4].dispatchEvent(new Event('error'));
@@ -1947,7 +1904,6 @@ test('a video still loading stops when hidden, a cancelled text read cannot untr
   vi.advanceTimersByTime(6000);
   expect(videos[5].hasAttribute('src')).toBe(false);
   groups.dispatchEvent(new Event('pointerleave'));
-  // At most 4 KiB is read and decoded, counted in bytes.
   hover('wide-id');
   await tick();
   const shown = new TextEncoder().encode(
@@ -1959,7 +1915,6 @@ test('a video still loading stops when hidden, a cancelled text read cannot untr
 });
 
 test('Text navigation filters notes by search, sends authenticated JSON and refreshes on demand without changing the file shelf', async () => {
-  // Frozen clock: any new Text GET below comes from the button, never a poll.
   vi.useFakeTimers();
   const frozen = new Date('2026-11-08T00:00:00Z');
   vi.setSystemTime(frozen);
@@ -1998,7 +1953,6 @@ test('Text navigation filters notes by search, sends authenticated JSON and refr
     false,
   );
   click('.nav-item[data-tab="text"]');
-  // Yield for response bodies without advancing the frozen polling clock.
   await expect
     .poll(shown, { interval: 0 })
     .toEqual(['alpha note', 'beta note']);
@@ -2015,7 +1969,6 @@ test('Text navigation filters notes by search, sends authenticated JSON and refr
   document
     .querySelector('#text-form')!
     .dispatchEvent(new Event('submit', { cancelable: true }));
-  // Finish the send-triggered refresh before measuring the later manual click.
   await expect
     .poll(
       () =>
@@ -2100,7 +2053,6 @@ test.each([
     });
     document.querySelector('[data-dl="new-id"]')!.dispatchEvent(rowDownload);
     expect(rowDownload.defaultPrevented).toBe(true);
-    // Hidden controls and a select-all shortcut must not recreate file selection.
     click('[data-id="new-id"] .check');
     click('#select-all');
     window.dispatchEvent(
@@ -2369,7 +2321,6 @@ test('Inbox and Text share one 60 s refresh, hidden-tab pause, return refresh, m
       false,
     );
     calls();
-    // Offline recovery remains explicit work, even while automatic polling is hidden.
     visible = false;
     document.dispatchEvent(new Event('visibilitychange'));
     down = false;
@@ -2408,7 +2359,6 @@ test.each(['network', 'server', 'body'])(
         }
         return Response.json({ texts: [] });
       }
-      // Let the Text failure happen before the successful Inbox response.
       if (String(url) === '/api/files') await tick();
       return api.fetcher(url);
     });

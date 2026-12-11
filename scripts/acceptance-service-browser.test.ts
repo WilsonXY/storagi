@@ -1,4 +1,3 @@
-// Actual built dashboard + actual service/storage/tus; SYNTHETIC signed identity.
 // Build web first, then: server/node_modules/.bin/tsx --test scripts/acceptance-service-browser.test.ts
 // Optional playwright-core lives outside the repository; see acceptance-browser.mjs.
 import { test } from 'node:test';
@@ -261,8 +260,6 @@ test('actual service/browser upload-download-delete with synthetic signed owner 
         await page.route(`**/api/uploads/${partial.id}`, async (route: any) => {
           if (route.request().method() === 'HEAD' && injectOrigin) {
             injectOrigin = false;
-            // Chromium did not preserve an Origin override on continue. Fetch the actual
-            // protected response through Playwright's request layer, then relay it intact.
             const actual = await route.fetch({
               headers: {
                 ...(await route.request().allHeaders()),
@@ -299,8 +296,6 @@ test('actual service/browser upload-download-delete with synthetic signed owner 
         app.storage.db
           .prepare('UPDATE files SET expiresAt=0 WHERE id=?')
           .run(partial.id);
-      // Load with a valid shell session before triggering the rejected resume HEAD.
-      // 401 is revoked after reload so it exercises tus, rather than the initial session check.
       await page.reload();
       await page.locator('#picker').waitFor({ state: 'attached' });
       if (status === 401) app.auth.revoke(signedSession.token);
@@ -343,7 +338,6 @@ test('actual service/browser upload-download-delete with synthetic signed owner 
           path: `${artifacts}/SYNTHETIC-IDENTITY-resume-HEAD-${status}-login.png`,
           fullPage: true,
         });
-        // Existing signed synthetic OIDC transport supplies a fresh session; no Google UI claim.
         const fresh = await app.auth.begin(),
           freshParams = new URL(fresh.url).searchParams;
         id.set({ sub: '123', nonce: freshParams.get('nonce')! });

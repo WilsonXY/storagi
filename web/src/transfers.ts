@@ -77,7 +77,6 @@ export function setupTransfers(
         const status = response.getStatus();
         if (!stopped && status && offline(status)) hooks.offline();
         if (sessionExpired(status)) {
-          // Stop before tus treats a rejected resume HEAD as a missing upload and removes its URL.
           hooks.expired();
           throw new Error('Session expired. Sign in, then reselect this file.');
         }
@@ -178,11 +177,9 @@ export function setupTransfers(
   root
     .querySelector('#choose')!
     .addEventListener('click', () => picker.click());
-  // Pasted files wait in a modal dialog for a yes; Cancel, Escape or sign-out drops them.
   const confirm = root.querySelector<HTMLDialogElement>('#paste-confirm')!;
   let pasted: File[] = [];
   const offer = (files: File[]) => {
-    // A closed dialog starts a fresh list. Browsers fire close a task later, so it can't do the reset.
     if (!confirm.open) pasted = [];
     pasted.push(...files);
     const n = pasted.length;

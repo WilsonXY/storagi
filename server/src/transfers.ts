@@ -31,7 +31,6 @@ export class Transfers extends FileStore {
         },
       },
     });
-    // Our policy is inactivity-based, not file-store's creation-date expiry.
     this.extensions = ['creation', 'creation-with-upload', 'termination'];
   }
   async create(file: Upload): Promise<Upload> {
@@ -48,7 +47,6 @@ export class Transfers extends FileStore {
       );
     if (file.size === undefined)
       throw new HttpError(400, 'Known Upload-Length required');
-    // `source` is set by the server's onUploadCreate hook, never by the client.
     this.storage.reserve(
       file.id,
       name,
@@ -65,7 +63,6 @@ export class Transfers extends FileStore {
     }
   }
   async remove(id: string): Promise<void> {
-    // Disk deletion precedes quota release. A failed unlink retains its reservation.
     await rm(path.join(this.directory, id), { force: true });
     this.storage.forget(id);
   }
@@ -84,7 +81,6 @@ export class Transfers extends FileStore {
       return await super.write(guarded, id, offset);
     } finally {
       storage.touch(id);
-      // Persist completed data before metadata can advertise it as downloadable.
       const file = await open(path.join(this.directory, id), 'r');
       try {
         await file.sync();
@@ -103,7 +99,6 @@ export class Transfers extends FileStore {
     if (info.size === row.size) this.storage.complete(id);
   }
 }
-// One process shares tus's maintained lock and its cancellation/takeover semantics.
 export class FileLocks extends MemoryLocker {
   async with<T>(id: string, work: () => Promise<T>): Promise<T> {
     const lock = this.newLock(id);

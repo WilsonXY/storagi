@@ -1,18 +1,11 @@
-// Storagi design exploration — shared behaviour for every variant.
-// Sample data and a simulated host. Nothing here talks to the real service; each piece maps onto
-// an existing endpoint (/api/session, /api/files, /api/uploads, /api/files/:id[/download]).
-
 export const NOW = new Date('2026-10-21T16:04:00+08:00');
-// The prototype's clock starts at NOW when the page loads, so finish times agree with the sample data.
 const LOADED = Date.now();
 export const simNow = () => new Date(NOW.getTime() + Date.now() - LOADED);
-// Sample times are in the owner's zone (UTC+8); show them there whatever zone the browser is in.
 export const TZ = 'Asia/Singapore';
 const GiB = 1024 ** 3, MiB = 1024 ** 2, KiB = 1024;
 export const BUDGET = 200 * GiB;
 const DAY = 86_400_000;
 
-// ---------- sample shelf: one owner moving files between a Windows desktop, a Fedora KDE laptop and an Android phone ----------
 const seed = [
   ['DCIM-pixel8-2026-10-19.zip',          7.84 * GiB, '2026-10-21T09:12:00+08:00'],
   ['obs-2026-10-20 22-14-03.mp4',         3.21 * GiB, '2026-10-20T23:02:00+08:00'],
@@ -34,10 +27,8 @@ export function makeFiles() {
     return { id: 'f_' + hex(0x9e3779b9 * (i + 7)) + hex(i * 2654435761), name, size: Math.round(size), uploadedAt, expiresAt: new Date(uploadedAt.getTime() + 30 * DAY) };
   });
 }
-// A file that "arrives" from another device on a later auto-refresh, to show why refreshing matters.
 export const ARRIVAL = { name: 'PXL_20261021_080412.mp4', size: Math.round(684.2 * MiB) };
 
-// ---------- formatting (IEC units, as the real app's bytes()) ----------
 export function bytes(v, digits = 1) {
   if (!v) return '0 B';
   const u = Math.min(4, Math.floor(Math.log(v) / Math.log(1024)));
@@ -54,7 +45,7 @@ export function duration(s) {
 export function clock(date) { return date.toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit', timeZone: TZ }); }
 export function finishAt(seconds) { return isFinite(seconds) ? clock(new Date(simNow().getTime() + seconds * 1000)) : '—'; }
 export function relDay(d, now = NOW) {
-  const day = x => Math.floor((new Date(x).getTime() + 8 * 3_600_000) / DAY); // calendar day in UTC+8
+  const day = x => Math.floor((new Date(x).getTime() + 8 * 3_600_000) / DAY);
   const days = day(now) - day(d), a = new Date(d);
   if (days === 0) return 'Today';
   if (days === 1) return 'Yesterday';
@@ -66,7 +57,6 @@ export const ext = name => (name.includes('.') ? name.split('.').pop().slice(0, 
 export const shortId = id => id.slice(-6);
 export function ago(ms) { const s = Math.round(ms / 1000); return s < 5 ? 'just now' : s < 60 ? `${s}s ago` : `${Math.floor(s / 60)}m ago`; }
 
-// ---------- usage, computed from the rows (never typed in) ----------
 export function usage(files, transfers = []) {
   const used = files.reduce((n, f) => n + f.size, 0);
   const reserved = transfers.filter(t => t.dir === 'up' && !['done', 'cancelled'].includes(t.state)).reduce((n, t) => n + (t.size - t.sent), 0);
@@ -74,8 +64,6 @@ export function usage(files, transfers = []) {
   return { used, reserved, budget: BUDGET, free: BUDGET - used - reserved };
 }
 
-// ---------- transfer simulator: uploads one at a time (as the real tus queue), downloads in parallel ----------
-// Speed is an exponential moving average over 1 s windows; ETA = remaining / speed, shown after 2 s of samples.
 export class Transfers extends EventTarget {
   constructor({ upLink = 9.5 * MiB, downLink = 24 * MiB } = {}) {
     super(); this.items = []; this.upLink = upLink; this.downLink = downLink; this.seq = 0; this.history = [];
@@ -113,7 +101,6 @@ export class Transfers extends EventTarget {
   }
   speed(dir) { return this.active(dir).reduce((n, t) => n + t.speed, 0); }
   eta(t) { return t.elapsed >= 2 && t.speed > 0 ? (t.size - t.sent) / t.speed : NaN; }
-  // Queue ETA for uploads: everything still to send, at the current upload speed.
   queueEta(dir = 'up') {
     const left = this.items.filter(t => t.dir === dir && ['queued', 'uploading', 'downloading'].includes(t.state)).reduce((n, t) => n + t.size - t.sent, 0);
     const s = this.speed(dir); const warm = this.active(dir).some(t => t.elapsed >= 2);
@@ -122,7 +109,6 @@ export class Transfers extends EventTarget {
   emit() { this.dispatchEvent(new Event('change')); }
 }
 
-// ---------- auto-refresh: every 60 s while the tab is visible, at once on return, never while hidden ----------
 export class AutoRefresh extends EventTarget {
   constructor(fetcher, { every = 60_000 } = {}) {
     super(); this.fetcher = fetcher; this.every = every; this.last = Date.now(); this.next = this.last + every; this.busy = false;
@@ -139,7 +125,6 @@ export class AutoRefresh extends EventTarget {
   emit() { this.dispatchEvent(new Event('change')); }
 }
 
-// ---------- the simulated host ----------
 export function createHost() {
   const files = makeFiles();
   let refreshes = 0;
@@ -152,7 +137,6 @@ export function createHost() {
 }
 export const wait = ms => new Promise(r => setTimeout(r, ms));
 
-// ---------- selection with shift-range (Elia's multi-select) ----------
 export class Selection extends EventTarget {
   constructor() { super(); this.ids = new Set(); this.anchor = null; }
   toggle(id, order, shift) {
@@ -167,8 +151,6 @@ export class Selection extends EventTarget {
   emit() { this.dispatchEvent(new Event('change')); }
 }
 
-// ---------- delete with undo: the copy hides at once, the DELETE is sent when the grace ends ----------
-// The real service deletes immediately, so the grace lives in the client; leaving the page inside it keeps the file (the safe side).
 export function deferredDelete(host, ids, { grace = 6000, onCommit, onUndo, onTick } = {}) {
   let left = grace, done = false;
   const t = setInterval(() => { left -= 250; onTick?.(Math.ceil(left / 1000)); if (left <= 0) commit(); }, 250);
@@ -176,7 +158,6 @@ export function deferredDelete(host, ids, { grace = 6000, onCommit, onUndo, onTi
   return { undo() { if (done) return; done = true; clearInterval(t); onUndo?.(); }, commit };
 }
 
-// ---------- one toast at a time ----------
 export function toast(message, { action, onAction, ms = 4000, clockFrom } = {}) {
   document.querySelector('.toast')?.remove();
   const el = document.createElement('div'); el.className = 'toast out'; el.setAttribute('role', 'status');
@@ -191,11 +172,6 @@ export function toast(message, { action, onAction, ms = 4000, clockFrom } = {}) 
   return { close, el };
 }
 
-// ---------- drag files onto the page ----------
-// Counting dragenter against dragleave goes wrong easily (a drag that leaves the window or is cancelled with Esc may
-// never send its last dragleave, especially inside an iframe), and leaves the drop state stuck on. Instead the drop
-// state follows dragover, which the browser repeats while a drag is over the page: no dragover for 150 ms ends it.
-// Only drags that carry files count.
 export function fileDrop({ enabled = () => true, on, drop }) {
   let active = false, timer = 0;
   const files = e => [...(e.dataTransfer?.types || [])].includes('Files');
@@ -209,15 +185,12 @@ export function fileDrop({ enabled = () => true, on, drop }) {
 }
 
 export const esc = s => String(s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
-// Koi motion, the owner's switch: 'swim' (default) or 'static' (one still picture). Stored per browser;
-// changes apply live, with no reload, so uploads keep going. The system's reduced-motion setting is not consulted.
 const MOTION_KEY = 'storagi.motion';
 export function motionPref() { try { return localStorage.getItem(MOTION_KEY) === 'static' ? 'static' : 'swim'; } catch { return 'swim'; } }
 export function setMotionPref(value) { try { localStorage.setItem(MOTION_KEY, value); } catch {} dispatchEvent(new Event('storagi:motion')); }
 export const reduced = () => motionPref() === 'static';
 export function onMotionChange(fn) { addEventListener('storagi:motion', fn); }
 
-// Row gestures, the owner's second switch: drag across rows to select, swipe a row left to delete. 'on' (default) or 'off'.
 const GESTURE_KEY = 'storagi.gestures';
 export function gesturePref() { try { return localStorage.getItem(GESTURE_KEY) === 'off' ? 'off' : 'on'; } catch { return 'on'; } }
 export function setGesturePref(value) { try { localStorage.setItem(GESTURE_KEY, value); } catch {} }

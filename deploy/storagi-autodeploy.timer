@@ -1,4 +1,3 @@
-# Poll for a new Storagi release tag every 15 minutes. Disable: systemctl disable --now storagi-autodeploy.timer
 [Unit]
 Description=Poll for a new Storagi release tag every 15 minutes
 

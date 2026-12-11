@@ -9,7 +9,6 @@ import {
   type PairingStart,
 } from './contract.js';
 
-// Agent access: the agent gets its `stgi_` token at once; the owner's approval in Settings turns the pairing into a live agent.
 export type Agent = { id: string; name: string; scopes: string[] };
 const LETTERS = 'BCDFGHJKLMNPQRSTVWXZ',
   PAIRING_LIFETIME = 10 * 60000,
@@ -42,7 +41,6 @@ export class Agents {
   start(body: unknown): PairingStart {
     const raw = field(body, 'name'),
       name = typeof raw === 'string' ? raw.trim() : '';
-    // Cf/Zl/Zp cover bidi overrides and line separators, which could disguise the name in the confirm box.
     if (
       !name ||
       [...name].length > 60 ||
@@ -67,7 +65,6 @@ export class Agents {
     return this.db
       .transaction(() => {
         this.prune();
-        // A full table drops its oldest pairings rather than refusing new ones.
         const live = this.db
           .prepare('SELECT COUNT(*) n FROM agent_pairings')
           .get() as { n: number };
@@ -104,7 +101,6 @@ export class Agents {
       })
       .immediate();
   }
-  // The agent once approved (for one pairing lifetime), undefined while pending; 404 otherwise.
   poll(body: unknown): PairedAgent | undefined {
     const token = field(body, 'token');
     if (typeof token !== 'string') throw new HttpError(400, 'token required');
@@ -114,7 +110,6 @@ export class Agents {
         .prepare(
           'SELECT id,name,scopes,expiresAt FROM agent_tokens WHERE hash=? AND expiresAt>? AND createdAt>?',
         )
-        // Only while pairing: afterwards poll must not become an unrecorded "is this token live?" check.
         .get(digest, now, now - PAIRING_LIFETIME) as
         | { id: string; name: string; scopes: string; expiresAt: number }
         | undefined;
@@ -167,7 +162,6 @@ export class Agents {
             409,
             `${MAX_AGENTS} agents are already connected; disconnect one first`,
           );
-        // The agent exists from approval; its token is the one the agent received at start.
         this.db
           .prepare(
             'INSERT INTO agent_tokens (hash,id,name,scopes,createdAt,expiresAt) VALUES (?,?,?,?,?,?)',
@@ -212,7 +206,6 @@ export class Agents {
     if (!this.db.prepare('DELETE FROM agent_tokens WHERE id=?').run(id).changes)
       throw new HttpError(404, 'Agent not found');
   }
-  // The live agent for an Authorization header value, or undefined.
   verify(authorization: string): Agent | undefined {
     const token = /^Bearer (stgi_[A-Za-z0-9_-]{43})$/i.exec(authorization)?.[1];
     if (!token) return;

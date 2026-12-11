@@ -113,8 +113,12 @@ git commit
 - `npm run secrets:check` scans staged changes only, so stage new files and run it again after any edit. The installed pre-commit hook does not run it.
 - `npm run secrets:history` scans all Git history you have. CI fetches full history and runs it on pull requests and `main`, alongside the formatting and correctness checks. In a shallow clone it only covers what was downloaded.
 - Both use Gitleaks' default rules and redact their output. No licence token, baseline or allowlist is needed.
-- Never commit a secret report. Investigate findings privately, rotate any credential that was really exposed, and add only narrow, evidenced false-positive exceptions. Gitleaks honours inline `gitleaks:allow` comments, `.gitleaks.toml` and `.gitleaksignore`, so any change that adds one needs explicit review.
+- Never commit a secret report. Investigate findings privately, rotate any credential that was really exposed, and add only narrow, evidenced false-positive exceptions. Gitleaks honours `.gitleaks.toml`, `.gitleaksignore` and inline `gitleaks:allow` comments (which the comment ban blocks), so any change that adds one needs explicit review.
 - When updating Gitleaks, change the local version, the CI version and the checksum together.
+
+Dependabot (`.github/dependabot.yml`) opens weekly PRs for npm minor and patch updates but ignores npm major versions: a major update is planned as its own task, and the rule also keeps `@types/node` on the deployed Node major (22). Security updates and GitHub Actions updates are not affected.
+
+Code comments are banned: `npm run lint:comments` (part of `npm run check`) fails when a file has more comments than `scripts/comment-baseline.json` allows, and new files allow none. The baseline only goes down; after deleting comments, `npm run lint:comments -- --update` lowers it. Record the reason for a decision in an ADR in [docs/adr](docs/adr/), not a comment. The `/delete-comment` skill (`.claude/skills/delete-comment/`) repeats the audit that introduced the ban.
 
 Tool references: [Prettier installation and CI](https://prettier.io/docs/install), [Gitleaks usage](https://github.com/gitleaks/gitleaks/tree/v8.30.1#usage).
 

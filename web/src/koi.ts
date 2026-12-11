@@ -1,12 +1,5 @@
-// Storagi design exploration — the koi layer.
-//   KoiPond  — koi drawn in glyph cells swimming behind the interface (after stackedlol's ASCII sharks, via @sundyme).
-//   KoiMark  — a stippled koi whose dots run from the cursor and spring home (after Emil Kowalski's dithered Linear icon).
-//   orbitLoader — a tick ring with a solid ring passing through it (after Emil Kowalski's loader).
-// Motion follows the owner's koi switch in preferences.ts: swim (default) or static.
 import { reduced, onMotionChange } from './preferences';
 import { MARK } from './mark';
-// Each fish is painted as flat shapes into a small offscreen canvas, then read back one cell at a time and
-// re-drawn as a character whose density follows the coverage. When motion is reduced (the owner's setting allows it) the koi are drawn as one still frame.
 
 type Color = 'white' | 'koi' | 'sumi' | 'gold';
 type Variety = {
@@ -111,7 +104,6 @@ const VARIETIES: Variety[] = [
   },
 ];
 
-// Half-width of the body at s (0 = nose, 1 = tail tip), as a fraction of length.
 function halfWidth(s: number) {
   if (s < 0.1) return 0.095 * Math.sqrt(1 - ((0.1 - s) / 0.1) ** 2);
   if (s < 0.3)
@@ -121,7 +113,6 @@ function halfWidth(s: number) {
   return 0.022;
 }
 
-// Spine positions for a fish whose nose is at (x, y) heading `a`, bending with `phase` and turning by `turn`.
 function spine(f: ShapeFish, n = 24) {
   const pts: Point[] = [[f.x, f.y]];
   let ang = f.a + Math.PI,
@@ -150,7 +141,6 @@ function paintFish(
     n = pts.length - 1,
     L = f.len;
   const at = (s: number, u: number): Point => {
-    // point at spine position s, lateral offset u (fraction of L)
     const i = Math.min(n - 1, Math.floor(s * n)),
       t = s * n - i;
     const [x0, y0] = pts[i],
@@ -164,7 +154,6 @@ function paintFish(
     ];
   };
   const col = (k: Color, a = 1) => `rgba(${PALETTE[k].join(',')},${a})`;
-  // fins first, fainter, so the body sits over them
   ctx.fillStyle = col(f.v.body, 0.42);
   for (const side of [1, -1]) {
     const sw = Math.sin(f.phase * 0.7 + side) * 0.05;
@@ -188,7 +177,6 @@ function paintFish(
     at(1.08, -0.13 + tw),
     at(0.82, -0.02),
   ]);
-  // body
   const left: Point[] = [],
     right: Point[] = [];
   for (let i = 0; i <= 30; i++) {
@@ -223,7 +211,6 @@ const poly = (ctx: CanvasRenderingContext2D, p: Point[]) => {
   ctx.fill();
 };
 
-// ---------------------------------------------------------------------------------------------
 export class KoiPond {
   c: HTMLCanvasElement;
   ctx: CanvasRenderingContext2D;
@@ -252,9 +239,6 @@ export class KoiPond {
   private observer: ResizeObserver;
   private offMotion: () => void;
   private frame = 0;
-  // opts: count, size [min,max] px, font px, cells (tinted squares behind glyphs), avoid() -> rects the fish pass under,
-  //       opacity, ripples, flee (cursor radius, 0 to disable),
-  //       splashTarget (element whose clicks drop rings into the water), canSplash(event) -> false to ignore a click
   constructor(canvas: HTMLCanvasElement, opts: PondOptions = {}) {
     this.c = canvas;
     this.ctx = canvas.getContext('2d')!;
@@ -298,7 +282,6 @@ export class KoiPond {
       },
       { signal: this.events.signal },
     );
-    // a finger has no hover: once it lifts, the fish stop fleeing the spot it left
     for (const t of ['pointerup', 'pointercancel'])
       host.addEventListener(
         t,
@@ -307,7 +290,6 @@ export class KoiPond {
         },
         { signal: this.events.signal },
       );
-    // A click on the water drops rings of ASCII waves that spread out slowly; the koi they reach dart away.
     this.o.splashTarget?.addEventListener(
       'click',
       (e) => {
@@ -318,15 +300,12 @@ export class KoiPond {
       { signal: this.events.signal },
     );
     this.still = reduced();
-    // A pond made while its screen is hidden has no size yet: seed the fish, and in reduced motion paint the
-    // still frame, whenever the canvas gets a size, not only at construction.
     this.observer = new ResizeObserver(() => {
       if (this.dead) return;
       this.resize();
       if (this.still) this.paintStill();
     });
     this.observer.observe(canvas);
-    // the cell grid is measured from the mono face, so measure again once it has loaded
     document.fonts?.load('500 11px "Storagi Mono"').then(() => {
       if (this.dead) return;
       this.resize();
@@ -342,7 +321,6 @@ export class KoiPond {
   splash(x: number, y: number) {
     if (!this.w) return;
     this.waves.push({ x, y, t: 0, hit: new Set() });
-    // the drop itself startles any koi close by
     if (!this.still)
       for (const f of this.fish) {
         const d = Math.hypot(f.x - x, f.y - y);
@@ -451,7 +429,6 @@ export class KoiPond {
           f.boost = Math.min(1, f.boost + dt * 4);
         }
       }
-      // frightened by a wave: turn away from where it came from and dart off, calming over a second or so
       if (f.fear > 0) {
         want += Math.sin(f.fearAt - f.a) * 4 * f.fear;
         f.boost = Math.min(1, f.boost + dt * 6 * f.fear);
@@ -478,7 +455,6 @@ export class KoiPond {
     for (const t of this.trail) t.age += dt;
     this.trail = this.trail.filter((t) => t.age < 2.4);
   }
-  // Each splash sends one ring out at WAVE.speed px/s; a ring frightens a koi once, when its crest passes the koi's head.
   stepWaves(dt: number) {
     for (const w of this.waves) {
       w.t += dt;
@@ -502,7 +478,6 @@ export class KoiPond {
   loop(t: number) {
     const dt = this.last ? Math.min(0.05, (t - this.last) / 1000) : 0.016;
     this.last = t;
-    // a still pond runs only while click waves are spreading, then settles back to its still picture
     if (this.dead || (this.still && !this.waves.length)) {
       this.running = false;
       if (this.still && !this.dead) this.draw();
@@ -521,7 +496,6 @@ export class KoiPond {
     const { ctx, bctx, cw, chh, cols, rows } = this,
       o = this.o;
     ctx.clearRect(0, 0, this.w, this.h);
-    // ripples: dashes left in the water, fading
     for (const t of this.trail) {
       const a = (1 - t.age / 2.4) * 0.35 * o.opacity;
       ctx.fillStyle = `rgba(163,163,163,${a})`;
@@ -597,14 +571,14 @@ export class KoiPond {
             dx = x + cw / 2 - w.x,
             dy = y + chh / 2 - w.y,
             d = Math.hypot(dx, dy) || 1;
-          const cell = (Math.abs(dx) * cw + Math.abs(dy) * chh) / d; // the cell's extent across the ring
+          const cell = (Math.abs(dx) * cw + Math.abs(dy) * chh) / d;
           let best = 0,
             ch = '';
           for (const delay of WAVE.rings) {
             const age = w.t - delay,
               k = waveStrength(age, age * WAVE.speed);
             if (!k) continue;
-            const off = d - age * WAVE.speed; // > 0 ahead of the crest, < 0 behind it
+            const off = d - age * WAVE.speed;
             const [v, g] =
               Math.abs(off) <= cell * 0.5
                 ? [k, crest(dx, dy)]
@@ -625,7 +599,7 @@ export class KoiPond {
             [1, 1],
           ])
             A += img[((r * 2 + ey) * W + c * 2 + ex) * 4 + 3];
-          if (A >= 60) continue; // a koi is here
+          if (A >= 60) continue;
           let alpha = best * this.o.opacity;
           for (const q of under)
             if (
@@ -644,9 +618,7 @@ export class KoiPond {
   }
 }
 
-// Click waves: a thin ring drawn in glyphs, '~' across the top and bottom, '( )' at the sides and '/ \' between, with a
-// faint '·' wake inside it. The ring is one cell thick whichever way it faces; the koi swim over them.
-const WAVE = { speed: 90, life: 1, rings: [0] }; // gone 1 s after the click
+const WAVE = { speed: 90, life: 1, rings: [0] };
 const waveStrength = (age: number, r: number) =>
   age <= 0 || age >= WAVE.life
     ? 0
@@ -660,12 +632,8 @@ function crest(dx: number, dy: number) {
   return c * sn > 0 ? '\\' : '/';
 }
 
-// ---------------------------------------------------------------------------------------------
-// The owner's mark: a kohaku curl in grayscale glyph cells, baked into brand/mark.js. KoiMark samples it by default.
-const staticGrey = () => 26 + ((Math.random() * 44) | 0); // fine, dark grain, as the readback bug looked
+const staticGrey = () => 26 + ((Math.random() * 44) | 0);
 let markBytes: Uint8Array | undefined;
-// The mark is drawn in glyph cells, so its letters and cell gaps read as dark holes. Blur it (a 5×5 box) so the
-// body is solid: dots follow the blurred value, and the static stays outside the fish.
 const markData = () =>
   (markBytes ||= (() => {
     const raw = Uint8Array.from(atob(MARK.gray), (c) => c.charCodeAt(0)),
@@ -706,8 +674,6 @@ export class KoiMark {
   private offMotion: () => void;
   private frame = 0;
   private touchAction: string;
-  // A koi in stippled dots. Dots run from the pointer and spring home; the fish keeps a slow swimming wave.
-  // By default the dots are sampled from the owner's mark (brand/mark.js); pass `src: null` for the drawn fish instead.
   constructor(canvas: HTMLCanvasElement, opts: MarkOptions = {}) {
     this.c = canvas;
     this.ctx = canvas.getContext('2d')!;
@@ -721,8 +687,6 @@ export class KoiMark {
     };
     this.mouse = null;
     this.t = 0;
-    // Mouse, pen and finger: on touch the canvas keeps the gesture (no page pan), dots follow the finger while it
-    // drags, and the hole closes when it lifts (a touch has no hover, so it never sends a plain pointerleave).
     this.touchAction = canvas.style.touchAction;
     canvas.style.touchAction = 'none';
     const at = (e: PointerEvent) => {
@@ -805,7 +769,7 @@ export class KoiMark {
         k = ((y | 0) * this.w + (x | 0)) * 4;
       if (d[k + 3] < 90) continue;
       const lum = (d[k] + d[k + 1] + d[k + 2]) / 765;
-      if (this.o.src && lum < 0.12) continue; // the mark's black tile and cell gaps
+      if (this.o.src && lum < 0.12) continue;
       const keep = d[k + 3] < 200 ? 0.35 : 0.55 + lum * 0.45;
       if (Math.random() > keep) continue;
       dots.push({
@@ -820,8 +784,6 @@ export class KoiMark {
     }
     this.dots = dots;
   }
-  // Dots straight from the baked bitmap. Reading pixels back from a canvas is avoided on purpose: some browsers
-  // add random noise to canvas readback as a privacy measure, which turned the mark into static.
   sampleMark() {
     const g = markData(),
       s = Math.min((this.w * 0.92) / MARK.w, (this.h * 0.92) / MARK.h);
@@ -836,7 +798,6 @@ export class KoiMark {
         ? g[by * MARK.w + bx]
         : 0;
     };
-    // The koi: one dot per cell of a jittered grid about a dot apart, so the body fills evenly with no holes.
     const step = (this.o.dot * 1.15) / Math.sqrt(this.o.density);
     for (let y = 0; y < this.h; y += step)
       for (let x = 0; x < this.w; x += step) {
@@ -844,7 +805,7 @@ export class KoiMark {
           py = y + Math.random() * step,
           v = at(px, py);
         if (v / 255 < 0.12) continue;
-        const c = Math.min(255, (v * 1.25) | 0); // the blur dims the body a little; lift it back
+        const c = Math.min(255, (v * 1.25) | 0);
         dots.push({
           hx: px,
           hy: py,
@@ -855,7 +816,6 @@ export class KoiMark {
           c: `rgb(${c},${c},${c})`,
         });
       }
-    // `static`: the owner kept the look of a readback bug, a fine dark grain across the canvas, outside the koi.
     if (this.o.static)
       for (let i = 0, n = this.w * this.h * 0.2; i < n; i++) {
         const x = Math.random() * this.w,
@@ -873,7 +833,7 @@ export class KoiMark {
           noise: true,
         });
       }
-    this.dots = statics.concat(dots); // static first, so the koi draws on top
+    this.dots = statics.concat(dots);
   }
   loop() {
     if (this.dead || this.still) {
@@ -913,7 +873,7 @@ export class KoiMark {
         : Math.sin(this.t * 1.6 - p.hx / 34) *
           2.2 *
           this.o.wave *
-          (p.hx / this.w); // the grain holds still
+          (p.hx / this.w);
       let ax = (p.hx - p.x) * 0.06,
         ay = (p.hy + wave - p.y) * 0.06;
       if (m) {
@@ -940,7 +900,7 @@ export class KoiMark {
       if (p.noise && !this.still && Math.random() < 0.04) {
         const n = staticGrey();
         p.c = `rgb(${n},${n},${n})`;
-      } // flicker
+      }
       ctx.fillStyle = p.c;
       const d = p.noise ? 1 : s;
       ctx.fillRect(p.x, p.y, d, d);
@@ -948,8 +908,6 @@ export class KoiMark {
   }
 }
 
-// ---------------------------------------------------------------------------------------------
-// Tick ring with a solid ring that rises out of it, crosses, and sinks back — loops while waiting.
 export function orbitLoader(size = 40, { color = 'var(--koi)' } = {}) {
   const ns = 'http://www.w3.org/2000/svg',
     svg = document.createElementNS(ns, 'svg');
@@ -1015,13 +973,11 @@ export function orbitLoader(size = 40, { color = 'var(--koi)' } = {}) {
   return Object.assign(svg, { stop, destroy });
 }
 
-// The loader's path, one loop with no jump: the small ring crosses the tick ring through its centre (swelling as it
-// passes), then glides back around the outside to where it started. t in [0, 1); returns [x, y, radius].
 const ease = (t: number) => (t < 0.5 ? 2 * t * t : 1 - (-2 * t + 2) ** 2 / 2);
 export function orbitAt(t: number) {
   const R = 50,
     a0 = -Math.PI / 4,
-    a1 = (Math.PI * 3) / 4; // top right, bottom left
+    a1 = (Math.PI * 3) / 4;
   if (t < 0.6) {
     const e = ease(t / 0.6);
     return [
@@ -1030,6 +986,6 @@ export function orbitAt(t: number) {
       4 + Math.sin(e * Math.PI) * 13,
     ];
   }
-  const a = a1 - ease((t - 0.6) / 0.4) * Math.PI; // back round through the bottom and the right
+  const a = a1 - ease((t - 0.6) / 0.4) * Math.PI;
   return [R * Math.cos(a), R * Math.sin(a), 4];
 }

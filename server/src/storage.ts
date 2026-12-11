@@ -4,11 +4,9 @@ import { mkdirSync, statfsSync, statSync } from 'node:fs';
 import path from 'node:path';
 import { RETENTION_DAYS, TEXT_LIMIT } from './contract.js';
 export const DAY = 86400000;
-// The expiry rule for every Item, file or text, complete or partial: its deadline is the first moment it is gone.
 export function expired(expiresAt: number, now: number): boolean {
   return expiresAt <= now;
 }
-// The rule's SQL twin: `expiredSQL(deadline)` holds once the deadline has passed and `LIVE` until then. Each one's last `?` is bound to now.
 const expiredSQL = (deadline = 'expiresAt') => `${deadline}<=?`,
   LIVE = 'expiresAt>?';
 export type TextRow = {
@@ -72,7 +70,6 @@ export class Storage {
    CREATE TABLE IF NOT EXISTS agent_pairings (hash TEXT PRIMARY KEY,userCode TEXT UNIQUE NOT NULL,name TEXT NOT NULL,scopes TEXT NOT NULL,createdAt INTEGER NOT NULL,expiresAt INTEGER NOT NULL);
    CREATE TABLE IF NOT EXISTS agent_tokens (hash TEXT PRIMARY KEY,id TEXT UNIQUE NOT NULL,name TEXT NOT NULL,scopes TEXT NOT NULL,createdAt INTEGER NOT NULL,expiresAt INTEGER NOT NULL,lastUsedAt INTEGER);
    DROP TABLE IF EXISTS flows;`);
-    // Null source means the owner's browser; otherwise the creating agent's name.
     for (const table of ['files', 'texts'])
       if (
         !(this.db.pragma(`table_info(${table})`) as { name: string }[]).some(
@@ -100,7 +97,6 @@ export class Storage {
         `SELECT id,expiresAt FROM texts WHERE ${LIVE} ORDER BY createdAt DESC,rowid DESC`,
       )
       .all(this.now()) as { id: string; expiresAt: number }[];
-    // Bodies are immutable; saved retention can also change live deadlines.
     return `W/"${createHash('sha256')
       .update(rows.map((row) => `${row.id}:${row.expiresAt}`).join(','))
       .digest('base64url')}"`;
@@ -115,7 +111,6 @@ export class Storage {
   addText(text: unknown, source: string | null = null): TextRow {
     if (typeof text !== 'string' || !text.trim())
       throw new HttpError(400, 'Paste some text or a link first');
-    // UTF-8 storage cannot round-trip lone UTF-16 surrogates; /u keeps valid pairs intact.
     if (/[\uD800-\uDFFF]/u.test(text))
       throw new HttpError(400, 'Text must contain valid Unicode');
     if (Buffer.byteLength(text, 'utf8') > TEXT_LIMIT)

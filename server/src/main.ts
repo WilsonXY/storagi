@@ -26,7 +26,6 @@ try {
   process.once('SIGINT', stop);
   process.once('SIGTERM', stop);
 } catch (error) {
-  // Environment validation messages contain names, never configured secret values.
   console.error(
     error instanceof Error &&
       /^(Missing |Invalid |PUBLIC_ORIGIN |DATA_DIR |OWNER_GOOGLE_SUB )/.test(

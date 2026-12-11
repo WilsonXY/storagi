@@ -1,5 +1,3 @@
-// Run after the service handoff: server/node_modules/.bin/tsx --test scripts/acceptance-api.test.ts
-// Synthetic signed OIDC transport only; no Google credentials or production auth bypass.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdtemp, mkdir, rm } from 'node:fs/promises';

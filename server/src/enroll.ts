@@ -4,7 +4,6 @@ import { pathToFileURL } from 'node:url';
 import * as oidc from 'openid-client';
 import { googleConfig, verifyIdentity } from './auth.js';
 
-// Standalone local tool: it prints a verified subject; it never edits owner config.
 export async function startEnrollment(config: oidc.Configuration, port = 8989) {
   const state = oidc.randomState(),
     nonce = oidc.randomNonce(),
@@ -56,7 +55,6 @@ export async function startEnrollment(config: oidc.Configuration, port = 8989) {
   server.listen(port, '127.0.0.1');
   await once(server, 'listening');
   const callback = `http://127.0.0.1:${(server.address() as { port: number }).port}/callback`;
-  // Only this loopback CLI permits an HTTP callback. Google endpoints remain HTTPS.
   oidc.allowInsecureRequests(config);
   const url = oidc.buildAuthorizationUrl(config, {
     redirect_uri: callback,

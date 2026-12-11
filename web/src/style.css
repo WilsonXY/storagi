@@ -1,7 +1,3 @@
-/* Variant A — Pond. T3 Code's shell on true black: a thread-list sidebar, a 52px top bar,
-   a composer, and a 17.5rem details panel. The koi swim behind the composer and pass under it.
-   Grid: sidebar 240 + main (1fr) + details 280 at >= 1180px; below, transfers become a tab. */
-
 :root {
   --side: 240px;
   --details: 300px;
@@ -46,7 +42,6 @@
   color: var(--text);
 }
 
-/* ---------- locked ---------- */
 .locked {
   position: fixed;
   inset: 0;
@@ -66,7 +61,7 @@
   width: min(400px, calc(100vw - 32px));
   padding: 28px;
   border-radius: 16px;
-  background: rgb(17 18 20 / 62%); /* the koi show faintly through */
+  background: rgb(17 18 20 / 62%);
   display: flex;
   flex-direction: column;
   align-items: center;
@@ -100,7 +95,6 @@
   width: 16px;
   height: 16px;
 }
-/* signed out: a faint decoy of a shelf sits behind the pond and the card; it holds no real data */
 .locked-decoy {
   position: absolute;
   inset: 0;
@@ -222,7 +216,6 @@
   }
 }
 
-/* ---------- loading ---------- */
 .loading {
   position: fixed;
   inset: 0;
@@ -236,7 +229,6 @@
   color: var(--muted);
 }
 
-/* ---------- shell ---------- */
 .app {
   display: grid;
   grid-template-columns: var(--side) minmax(0, 1fr);
@@ -323,7 +315,6 @@
   color: var(--text);
   font-weight: 500;
 }
-/* bars of small rounded blocks: the meter and each transfer */
 .meter,
 .blocks {
   display: flex;
@@ -390,7 +381,6 @@
 .account {
   position: relative;
 }
-/* sign-out confirmation: pops up above the button */
 .confirm-pop {
   position: absolute;
   left: 0;
@@ -432,7 +422,6 @@
 .confirm-pop .cp-actions .btn {
   margin-left: 0;
 }
-/* pasted-files confirmation: a modal dialog in the middle of the screen */
 dialog.paste-confirm {
   position: fixed;
   inset: 0;
@@ -611,7 +600,6 @@ dialog.paste-confirm::backdrop {
   margin-right: auto;
 }
 
-/* ---------- pond + composer ---------- */
 .pond-zone {
   position: relative;
   margin: 0 calc(-1 * var(--gut));
@@ -715,7 +703,6 @@ dialog.paste-confirm::backdrop {
 .retention-trigger[aria-expanded='true'] {
   background: var(--active);
 }
-/* open, the connect button stays pressable (to close) but reads as done */
 .agent-connect[aria-expanded='true'] {
   opacity: 0.45;
 }
@@ -756,7 +743,6 @@ dialog.paste-confirm::backdrop {
 .retention-options [aria-selected='false'] .i {
   visibility: hidden;
 }
-/* the square save tick (retention, agent code): faded until ready, spinner, green flash */
 .save-tick {
   position: relative;
   overflow: hidden;
@@ -825,7 +811,6 @@ dialog.paste-confirm::backdrop {
   margin-top: 18px;
   gap: 8px;
 }
-/* What an agent asks for, as a scannable table instead of a sentence. */
 .agent-perms {
   display: grid;
   grid-template-columns: auto 1fr;
@@ -874,7 +859,6 @@ dialog.paste-confirm::backdrop {
   margin: 8px 0;
   border: 0;
 }
-/* the rule spans the whole main column, like the top bar's */
 .set-divider::after {
   content: '';
   position: absolute;
@@ -893,7 +877,6 @@ dialog.paste-confirm::backdrop {
 .agents-row .set-text {
   flex: 1 1 260px;
 }
-/* Only errors are ever shown here. */
 #agents-status {
   color: var(--negative);
 }
@@ -939,7 +922,6 @@ dialog.paste-confirm::backdrop {
 .agents-toggle[aria-expanded='true'] .i {
   transform: rotate(90deg);
 }
-/* the list continues the card: same width, one rounded shape */
 .agents-row.has-panel {
   border-bottom-left-radius: 0;
   border-bottom-right-radius: 0;
@@ -948,7 +930,6 @@ dialog.paste-confirm::backdrop {
   padding: 4px 20px;
   border-radius: 0 0 var(--radius-card) var(--radius-card);
   background: var(--surface);
-  /* no top edge: the card's lower border separates them */
   box-shadow:
     inset 1px 0 var(--border),
     inset -1px 0 var(--border),
@@ -1001,7 +982,6 @@ dialog.paste-confirm::backdrop {
 .switch:hover {
   box-shadow: 0 0 0 4px rgb(255 255 255 / 6%);
 }
-/* the knob slides with a small spring and stretches while pressed */
 .switch .knob {
   position: absolute;
   top: 3px;
@@ -1087,7 +1067,6 @@ dialog.paste-confirm::backdrop {
   color: var(--faint);
   font-family: var(--font);
 }
-/* The inbox scrolls the page; the sidebar and transfers panel scroll on their own. None shows a scrollbar. */
 html,
 .side,
 .details {
@@ -1124,7 +1103,6 @@ html,
   }
 }
 
-/* ---------- inbox ---------- */
 .list-head,
 .row {
   display: grid;
@@ -1138,7 +1116,6 @@ html,
   font-size: 12px;
   color: var(--faint);
 }
-/* column headings and day labels are chrome, not content: never highlight them */
 .list-head,
 .group h3 {
   user-select: none;
@@ -1154,7 +1131,6 @@ html,
 .r {
   text-align: right;
 }
-/* sortable column headers: the arrow sits outside the label, so the label never moves */
 .list-head .sort {
   position: relative;
   justify-self: start;
@@ -1211,7 +1187,7 @@ html,
 .group {
   position: relative;
   overflow-x: clip;
-} /* a swiped row slides out of sight, not over the gutter */
+}
 .group.flat {
   padding-top: 4px;
 }
@@ -1328,7 +1304,6 @@ html,
   opacity: 0;
   transform: translateX(8px);
 }
-/* gestures: rows keep vertical scrolling on touch (double tap and drag selects); the checkbox column is the drag-to-select handle */
 .app.gestures #groups .row {
   touch-action: pan-y;
   user-select: none;
@@ -1342,7 +1317,6 @@ body.painting,
 body.painting * {
   cursor: ns-resize !important;
 }
-/* swipe to delete: the row slides over a red strip, which lights once letting go will delete */
 .row.swiping,
 .text-card.swiping {
   z-index: 1;
@@ -1385,7 +1359,6 @@ body.painting * {
   text-decoration-color: rgb(255 255 255 / 25%);
 }
 
-/* inline delete morph sits over the action column and grows leftwards */
 .acts .morph {
   position: absolute;
   right: 10px;
@@ -1497,7 +1470,6 @@ body.painting * {
   background: rgb(242 85 90 / 30%);
   color: #fff;
 }
-/* the rest of the screen says it too, quietly */
 .app.is-offline #pond,
 .app.is-offline #text-pond {
   filter: grayscale(1);
@@ -1518,7 +1490,6 @@ body.painting * {
   transition: opacity 0.4s ease;
 }
 
-/* ---------- details: transfers ---------- */
 .details {
   border-left: 1px solid var(--rule);
   padding: 18px 18px 120px;
@@ -1747,7 +1718,6 @@ body.painting * {
   display: none;
 }
 
-/* ---------- menu sheet (phone) ---------- */
 .sheet {
   position: fixed;
   inset: 0;
@@ -1789,7 +1759,6 @@ body.painting * {
   font-size: 16px;
 }
 
-/* ---------- transfers fold into a tab ---------- */
 @media (max-width: 1179px) {
   .body {
     grid-template-columns: minmax(0, 1fr);
@@ -1831,7 +1800,6 @@ body.painting * {
   }
 }
 
-/* ---------- sidebar folds ---------- */
 @media (max-width: 860px) {
   :root {
     --gut: 16px;
@@ -1914,7 +1882,6 @@ body.painting * {
     height: 44px;
     font-size: 14px;
   }
-  /* on a phone the header keeps select-all and sorting, as a row of 44px targets */
   .list-head {
     display: flex;
     height: 44px;
@@ -2045,7 +2012,6 @@ body.painting * {
   }
 }
 
-/* narrow screens: the search field sits under the top bar, so the offline banner pins below it */
 @media (max-width: 860px) {
   .offline-banner {
     top: calc(var(--top) + 74px);
@@ -2061,7 +2027,6 @@ body.painting * {
   }
 }
 
-/* a toast never covers the selection bar: while the bar is up, toasts sit just above it */
 .toast {
   transition:
     transform 0.32s var(--ease),
@@ -2090,7 +2055,6 @@ body.selecting .toast {
   bottom: 82px;
 }
 
-/* the speed line stays on screen while the list scrolls: under the top bar, or under the search on narrow screens */
 .pulse-line {
   position: sticky;
   top: calc(var(--top) + 10px);
@@ -2100,7 +2064,6 @@ body.selecting .toast {
     0 10px 0 0 var(--ground);
 }
 @media (max-width: 860px) {
-  /* a solid band behind the pinned search, so content never shows around it */
   .top::after {
     content: '';
     position: absolute;
@@ -2123,11 +2086,9 @@ body.selecting .toast {
   }
 }
 
-/* offline, the speed line has nothing to show and would slide under the pinned banner: it scrolls away instead */
 .app.is-offline .pulse-line {
   position: static;
 }
-/* Real-service notices and transfer errors share the shell's surfaces. */
 .capacity-banner {
   position: sticky;
   top: calc(var(--top) + 10px);
@@ -2199,7 +2160,6 @@ body.selecting .toast {
   }
 }
 
-/* hover preview of an image row: beside the cursor, never in the way of it */
 .hover-preview {
   position: fixed;
   z-index: 60;
@@ -2222,7 +2182,6 @@ body.selecting .toast {
   max-height: 240px;
   border-radius: var(--radius-control);
 }
-/* a long press on a name or its details line previews it, so a phone must not select the text or open its callout instead */
 @media (pointer: coarse) {
   #groups .name,
   #groups .meta-phone {
@@ -2248,7 +2207,6 @@ body.selecting .toast {
   white-space: pre;
 }
 
-/* Text handoff shares the pond and quiet controls of the file shelf. */
 .app[data-tab='text'] .inbox,
 .app[data-tab='text'] .pond-zone,
 .app[data-tab='text'] .details,
@@ -2312,7 +2270,6 @@ body.selecting .toast {
 .text-composer textarea {
   min-height: 138px;
   padding: 0;
-  /* Native borders keep the editing insets outside its scrolling viewport. */
   border: solid transparent;
   border-width: 16px 12px 70px 18px;
   border-radius: inherit;
@@ -2521,7 +2478,6 @@ body.selecting .toast {
   }
 }
 
-/* Text reuses the Inbox swipe affordance without file selection. */
 #text-items:has(.swiping) {
   overflow: hidden;
 }

@@ -1,6 +1,3 @@
-// scripts/storagi-autodeploy against a fixture origin, a stub deploy.sh and a curl shim standing in
-// for the GitHub API and the Discord webhook. Never touches the network, sudo, systemd or the runtime.
-// Run: server/node_modules/.bin/tsx --test scripts/autodeploy.test.ts
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawn, spawnSync } from 'node:child_process';
@@ -48,7 +45,6 @@ const write = (file: string, text: string, mode = 0o644) => {
   mkdirSync(path.dirname(file), { recursive: true });
   writeFileSync(file, text, { mode });
 };
-// The installed poller with only its live manifest path rewritten.
 const pollerCopy = (manifest: string) => {
   assert.equal(
     pollerSrc.split('\n').filter((l) => l === manifestLine).length,
@@ -90,8 +86,6 @@ function fixture(live = 'v1.0.0') {
     `TAG=${live}\nCOMMIT=0000000000000000000000000000000000000000\n`,
   );
   write(`${creds}/discord-webhook`, `${webhook}\n`, 0o600);
-  // Stub deploy.sh: logs the tag, the commit it runs from and whether it inherited the poller's lock,
-  // then exits with $FAKE_STATE/deploy-exit (default 0); exit 0 makes the tag live.
   write(
     `${src}/scripts/deploy.sh`,
     `#!/bin/sh
@@ -109,7 +103,6 @@ exit "$code"
     `git init -q --bare -b main origin.git && git init -q -b main src && cd src && git remote add origin '${origin}'
     git add -A && git commit -qm base && git tag v1.0.0 && git push -q origin main v1.0.0 && cd .. && git clone -q '${origin}' '${clone}'`,
   );
-  // curl: a webhook post (-K config) is checked and logged; anything else is the GitHub API.
   write(
     `${bin}/curl`,
     `#!/bin/sh
@@ -150,7 +143,6 @@ cat "$STATE/api-body"; printf '\\n%s' "$(cat "$STATE/api-code" 2>/dev/null || ec
         `${state}/api-body`,
         JSON.stringify({ total_count: runs.length, check_runs: runs }),
       ),
-    // A commit on main (or on a side branch) tagged and pushed; returns the commit.
     tag: (name: string, onMain = true) =>
       sh(
         src,
@@ -180,7 +172,6 @@ cat "$STATE/api-body"; printf '\\n%s' "$(cat "$STATE/api-code" 2>/dev/null || ec
       });
       if (r.error) throw r.error;
       const out = `${r.stdout}${r.stderr}`;
-      // The webhook URL is a secret: never in output, curl's argv, or the state file.
       for (const text of [out, read('curl-argv.log'), f.stateFile()]) {
         assert.ok(!text.includes(token));
         assert.ok(!text.includes('webhooks/'));
@@ -193,7 +184,6 @@ cat "$STATE/api-body"; printf '\\n%s' "$(cat "$STATE/api-code" 2>/dev/null || ec
 }
 type Fixture = ReturnType<typeof fixture>;
 const short = (sha: string) => sha.slice(0, 7);
-// Each webhook post is exactly one embed; returns them in order.
 const alerts = (f: Fixture) =>
   f.lines('webhook.log').map((l) => {
     const body = JSON.parse(l);
@@ -214,7 +204,6 @@ const embed = (
 });
 const liveEmbed = (tag: string, sha: string) =>
   embed('ok', tag, `✅ Storagi ${tag} is live`, `Commit \`${short(sha)}\``);
-// Nothing happened this tick beyond the given log sizes.
 const quiet = (
   f: Fixture,
   before: { deploys: number; alerts: number; state: string },
@@ -254,7 +243,6 @@ test('deploys the highest semver tag on origin/main; malformed, off-main and old
   const r = f.poll();
   assert.equal(r.status, 0, r.out);
   assert.match(r.out, new RegExp(`deploying v1\\.10\\.0 \\(${short(sha)}\\)`));
-  // Run from the clone at origin/main, without the poller's lock, with TMPDIR in its home.
   assert.deepEqual(f.lines('deploy.log'), [
     `v1.10.0 ${main} fd8=closed tmp=${f.home}/.cache/storagi/tmp`,
   ]);
@@ -263,7 +251,6 @@ test('deploys the highest semver tag on origin/main; malformed, off-main and old
   ]);
   assert.deepEqual(alerts(f), [liveEmbed('v1.10.0', sha)]);
   assert.equal(f.stateFile(), `v1.0.0 - live\nv1.10.0 ${sha} exit-0\n`);
-  // Next tick: v1.10.0 is live; nothing to do and no API call.
   const before = mark(f),
     again = f.poll();
   assert.equal(again.status, 0, again.out);
@@ -350,7 +337,6 @@ test('CI failed: marks the tag failed, alerts once, never retries; a newer tag i
         f.stateFile(),
         new RegExp(`^v1\\.2\\.0 ${sha} ci-failed$`, 'm'),
       );
-      // Even if CI is re-run green, the tag is not retried automatically, and there is no second alert.
       f.ci(checkRun());
       const before = mark(f),
         again = f.poll();
@@ -517,7 +503,7 @@ test('a tag rolled back by hand is not deployed again', async (t) => {
     const f = fixture();
     f.tag('v1.2.0');
     assert.equal(f.poll().status, 0);
-    writeFileSync(f.manifest, 'TAG=v1.0.0\n'); // the owner's scripts/deploy.sh v1.0.0
+    writeFileSync(f.manifest, 'TAG=v1.0.0\n');
     const before = mark(f),
       r = f.poll();
     assert.match(r.out, /nothing to deploy \(live v1\.0\.0\)/);
@@ -538,7 +524,6 @@ test('a tag rolled back by hand is not deployed again', async (t) => {
 });
 
 test('a tag the owner suppressed in the state file is not deployed', () => {
-  // docs/auto-deploy.md: after rolling back by hand from a tag the poller never saw.
   const f = fixture();
   f.tag('v1.2.0');
   writeFileSync(`${f.home}/autodeploy.state`, 'v1.2.0 - rolled-back\n');
@@ -552,8 +537,7 @@ test('a tag the owner suppressed in the state file is not deployed', () => {
 
 test('each tick resets the clone to origin/main and runs that poller and deploy.sh', () => {
   const f = fixture();
-  writeFileSync(`${f.clone}/scripts/deploy.sh`, '#!/bin/sh\necho local edit\n'); // a tracked change in the clone
-  // A newer reviewed main: its poller prints a marker as it starts.
+  writeFileSync(`${f.clone}/scripts/deploy.sh`, '#!/bin/sh\necho local edit\n');
   const poller = readFileSync(
     `${f.src}/scripts/storagi-autodeploy`,
     'utf8',
