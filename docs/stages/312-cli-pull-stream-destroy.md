@@ -42,7 +42,7 @@ In `cli/src/storagi.ts` (`pull`):
 
 ## Findings and limitations
 
-- None.
+- The `ERR_STREAM_DESTROYED` race depends on libuv `writev` timing and is not triggered on every single run of `cli/test/cli.test.ts`; the 60x standalone stress reproducer used to verify RED→GREEN was ephemeral and is not committed.
 
 ## Handoff
 
