@@ -18,8 +18,9 @@ import {
 } from 'node:fs/promises';
 import { hostname, homedir } from 'node:os';
 import path from 'node:path';
+import { once } from 'node:events';
 import { Readable } from 'node:stream';
-import { pipeline } from 'node:stream/promises';
+import { finished, pipeline } from 'node:stream/promises';
 import { parseArgs } from 'node:util';
 import { Upload } from 'tus-js-client';
 
@@ -332,7 +333,7 @@ async function push(files: string[], asJSON: boolean) {
         endpoint: url + '/api/uploads',
         headers: { authorization: 'Bearer ' + token },
         metadata: { filename: name },
-        chunkSize: 8 * 1024 ** 2,
+        chunkSize: 32 * 1024 ** 2,
         retryDelays: [0, 1000, 3000, 5000, 10000],
         onAfterResponse: (_req, res) =>
           void shelfVersion(res.getHeader('storagi-version')),
@@ -363,6 +364,10 @@ async function push(files: string[], asJSON: boolean) {
   if (asJSON) out(JSON.stringify({ files: results }));
 }
 
+const RANGE_CHUNK = 4 * 1024 ** 2;
+const RANGE_MIN_SIZE = 8 * 1024 ** 2;
+const RANGE_WORKERS = 4;
+
 async function pull(
   id: string,
   values: { output?: string; force?: boolean },
@@ -370,7 +375,16 @@ async function pull(
 ) {
   if (!/^[a-f0-9-]{36}$/.test(id)) throw usage(`Not a file id: ${id}`);
   const { url, token } = await connection();
-  const response = await call(`${url}/api/files/${id}/download`, { token });
+  const downloadUrl = `${url}/api/files/${id}/download`;
+  let response = await call(downloadUrl, {
+    token,
+    headers: { range: `bytes=0-${RANGE_CHUNK - 1}` },
+    ok: [200, 206, 416],
+  });
+  if (response.status === 416) {
+    await response.body?.cancel();
+    response = await call(downloadUrl, { token });
+  }
   const header = response.headers.get('content-disposition') ?? '';
   const encoded = /filename\*=UTF-8''([^;]+)/i.exec(header)?.[1];
   let name = 'download';
@@ -388,25 +402,121 @@ async function pull(
     target = path.join(target, safeName(name));
   let stream;
   try {
-    stream = createWriteStream(target, { flags: values.force ? 'w' : 'wx' });
-    await new Promise((resolve, reject) =>
-      stream!.once('open', resolve).once('error', reject),
-    );
+    stream = createWriteStream(target, {
+      flags: values.force ? 'w' : 'wx',
+      highWaterMark: 512 * 1024,
+    });
+    await new Promise<void>((resolve, reject) => {
+      const onOpen = () => {
+        stream!.off('error', onError);
+        resolve();
+      };
+      const onError = (err: Error) => {
+        stream!.off('open', onOpen);
+        reject(err);
+      };
+      stream!.once('open', onOpen).once('error', onError);
+    });
   } catch (error) {
     await response.body?.cancel();
     if ((error as NodeJS.ErrnoException).code === 'EEXIST')
       throw new Exit(1, `${target} exists; use --force to overwrite it`);
     throw new Exit(1, `Cannot write ${target}: ${(error as Error).message}`);
   }
+  const writeChunk = async (chunk: Uint8Array) => {
+    if (!stream!.write(chunk)) await once(stream!, 'drain');
+  };
   try {
-    await pipeline(
-      response.body
-        ? Readable.fromWeb(response.body as never)
-        : Readable.from([]),
-      stream,
-    );
+    if (response.status === 200) {
+      await pipeline(
+        response.body
+          ? Readable.fromWeb(response.body as never)
+          : Readable.from([]),
+        stream,
+      );
+    } else {
+      const match = /^bytes (\d+)-(\d+)\/(\d+)$/.exec(
+        response.headers.get('content-range') ?? '',
+      );
+      if (!match) throw new Error('Invalid Content-Range header');
+      const start = Number(match[1]);
+      const end = Number(match[2]);
+      const total = Number(match[3]);
+      if (start !== 0 || end < 0 || end >= total)
+        throw new Error('Unexpected Content-Range header');
+      const etag = response.headers.get('etag') ?? '';
+      const strongEtag = Boolean(etag && !etag.startsWith('W/'));
+      let firstWritten = 0;
+      if (response.body) {
+        for await (const chunk of response.body as AsyncIterable<Uint8Array>) {
+          await writeChunk(chunk);
+          firstWritten += chunk.byteLength;
+        }
+      }
+      if (firstWritten !== end + 1) throw new Error('First range truncated');
+      const nextOffset = end + 1;
+      if (nextOffset < total) {
+        const batchSize =
+          total >= RANGE_MIN_SIZE && strongEtag ? RANGE_WORKERS : 1;
+        const abort = new AbortController();
+        for (
+          let cursor = nextOffset;
+          cursor < total;
+          cursor += batchSize * RANGE_CHUNK
+        ) {
+          const ranges: [number, number][] = [];
+          for (let i = 0; i < batchSize; i++) {
+            const chunkStart = cursor + i * RANGE_CHUNK;
+            if (chunkStart >= total) break;
+            ranges.push([
+              chunkStart,
+              Math.min(total - 1, chunkStart + RANGE_CHUNK - 1),
+            ]);
+          }
+          const buffers = await Promise.all(
+            ranges.map(async ([chunkStart, chunkEnd]) => {
+              const expectedLen = chunkEnd - chunkStart + 1;
+              try {
+                const res = await call(downloadUrl, {
+                  token,
+                  signal: abort.signal,
+                  headers: {
+                    range: `bytes=${chunkStart}-${chunkEnd}`,
+                    ...(strongEtag ? { 'if-range': etag } : {}),
+                  },
+                  ok: [200, 206],
+                });
+                if (res.status !== 206) {
+                  await res.body?.cancel();
+                  throw new Error('File changed during download');
+                }
+                if (
+                  res.headers.get('content-range') !==
+                  `bytes ${chunkStart}-${chunkEnd}/${total}`
+                ) {
+                  await res.body?.cancel();
+                  throw new Error('Unexpected Content-Range header');
+                }
+                const buf = new Uint8Array(await res.arrayBuffer());
+                if (buf.byteLength !== expectedLen)
+                  throw new Error('Range response truncated');
+                return buf;
+              } catch (error) {
+                abort.abort();
+                throw error;
+              }
+            }),
+          );
+          for (const buf of buffers) await writeChunk(buf);
+        }
+      }
+      stream.end();
+      await finished(stream);
+    }
   } catch (error) {
+    stream.destroy();
     await rm(target, { force: true });
+    if (error instanceof Exit) throw error;
     throw new Exit(1, `Download failed: ${(error as Error).message}`);
   }
   const bytes = (await stat(target)).size;

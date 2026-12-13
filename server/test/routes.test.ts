@@ -17,6 +17,7 @@ const NEAR_MISSES = [
   `/api/uploads/${ID}/x`,
   `/api/agents/${ID}/x`,
   '/api/agent/pairings/lookup/x',
+  '/api/direct/offer/x',
   '/apifoo',
   '/auth/other',
 ];
@@ -41,6 +42,7 @@ const PATHS = [
   `/api/uploads/${ID}`,
   '/api/texts',
   `/api/texts/${ID}`,
+  '/api/direct/offer',
   ...NEAR_MISSES,
 ];
 const calls = (f: F) =>

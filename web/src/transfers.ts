@@ -1,6 +1,7 @@
 import {
   Upload,
   canStoreURLs,
+  defaultOptions,
   type DetailedError,
   type UploadOptions,
 } from 'tus-js-client';
@@ -8,8 +9,29 @@ import type { Transfer } from './transfer-view';
 import { bytes } from './formatting';
 import { fileDrop } from './ui';
 import { CSRF_HEADER, needsCsrf, offline, sessionExpired } from './request';
+import { DirectError, DirectTransportError, type DirectClient } from './direct';
 
-type Item = Transfer & { file: File; upload?: Upload };
+type Item = Transfer & {
+  file: File;
+  upload?: Upload;
+  uploadUrl?: string;
+  urlStorageKey?: string;
+  directCancel?: AbortController;
+  directPause?: AbortController;
+  directDone?: Promise<void>;
+};
+
+function encodeMetadata(meta: Record<string, string>) {
+  return Object.entries(meta)
+    .filter(([, value]) => value !== '')
+    .map(([key, value]) => {
+      const bytes = new TextEncoder().encode(value);
+      let binary = '';
+      for (const b of bytes) binary += String.fromCharCode(b);
+      return `${key} ${btoa(binary)}`;
+    })
+    .join(',');
+}
 
 export function setupTransfers(
   root: HTMLElement,
@@ -22,6 +44,8 @@ export function setupTransfers(
     view: ReturnType<typeof import('./transfer-view').createTransferView>;
     queued: (count: number) => void;
     retentionDays: () => number;
+    direct?: DirectClient;
+    fetch?: (input: RequestInfo | URL, init?: RequestInit) => Promise<Response>;
   },
 ) {
   const items: Item[] = [];
@@ -36,9 +60,244 @@ export function setupTransfers(
         target.pathname.startsWith('/api/uploads/'))
     );
   };
+  const fetcher = hooks.fetch ?? globalThis.fetch.bind(globalThis);
   const render = (item: Item) => {
     if (!stopped) hooks.view.render(item);
   };
+  const forgetStored = (item: Item) => {
+    const key = item.urlStorageKey;
+    item.urlStorageKey = undefined;
+    if (key && defaultOptions?.urlStorage)
+      void defaultOptions.urlStorage.removeUpload(key).catch(() => {});
+  };
+  function fail(item: Item, status: number, customMessage?: string) {
+    if (stopped || item.state !== 'uploading') return;
+    if (status === 404 || status === 410) {
+      item.uploadUrl = undefined;
+      forgetStored(item);
+    }
+    active = undefined;
+    item.state = 'error';
+    item.message =
+      customMessage ??
+      (sessionExpired(status)
+        ? 'Session expired. Sign in, then reselect this file.'
+        : status === 413 || status === 507
+          ? 'Not enough space. Delete a copy or wait for expiry, then retry.'
+          : status === 404 || status === 410
+            ? 'Unfinished copy expired. Retry to start a new copy.'
+            : 'Transfer interrupted. Check your connection, then retry.');
+    render(item);
+    hooks.notice(item.message, true);
+    if (sessionExpired(status)) hooks.expired();
+    else {
+      if (offline(status)) hooks.offline();
+      void pump();
+    }
+  }
+  async function tryDirect(
+    item: Item,
+  ): Promise<'handled' | 'stopped' | 'fallback'> {
+    if (!hooks.direct?.supported() || item.file.size === 0) return 'fallback';
+    const cancel = new AbortController();
+    const pause = new AbortController();
+    item.directCancel = cancel;
+    item.directPause = pause;
+    let resolveDone!: () => void;
+    item.directDone = new Promise<void>((resolve) => {
+      resolveDone = resolve;
+    });
+    try {
+      const connected = await hooks.direct.connect(cancel.signal);
+      if (stopped || item.state !== 'uploading') return 'stopped';
+      if (!connected) return 'fallback';
+
+      let offset = 0;
+      const metadata = {
+        filename: item.file.name,
+        filetype: item.file.type || 'application/octet-stream',
+      };
+      let fingerprint: string | undefined;
+      if (
+        canStoreURLs &&
+        defaultOptions?.fingerprint &&
+        defaultOptions?.urlStorage
+      ) {
+        try {
+          fingerprint = await defaultOptions.fingerprint(item.file, {
+            endpoint: '/api/uploads',
+            metadata,
+          });
+          if (!item.uploadUrl) {
+            const previous =
+              await defaultOptions.urlStorage.findUploadsByFingerprint(
+                fingerprint,
+              );
+            const safe = previous.find(
+              (entry) => entry.uploadUrl && allowedURL(entry.uploadUrl),
+            );
+            if (safe?.uploadUrl) {
+              item.uploadUrl = safe.uploadUrl;
+              item.urlStorageKey = safe.urlStorageKey ?? undefined;
+            }
+          }
+        } catch {}
+      }
+      if (stopped || item.state !== 'uploading') return 'stopped';
+      if (item.uploadUrl) {
+        if (!allowedURL(item.uploadUrl)) {
+          fail(
+            item,
+            0,
+            'The host returned an unsafe upload address. Transfer stopped.',
+          );
+          return 'handled';
+        }
+        const head = await fetcher(item.uploadUrl, {
+          method: 'HEAD',
+          credentials: 'same-origin',
+          headers: { 'Tus-Resumable': '1.0.0' },
+          signal: cancel.signal,
+        });
+        if (stopped || item.state !== 'uploading') return 'stopped';
+        if (
+          sessionExpired(head.status) ||
+          head.status === 404 ||
+          head.status === 410
+        ) {
+          fail(item, head.status);
+          return 'handled';
+        }
+        if (!head.ok) {
+          if (offline(head.status)) hooks.offline();
+          return 'fallback';
+        }
+        offset = Number(head.headers.get('Upload-Offset') ?? '0');
+        if (
+          !Number.isSafeInteger(offset) ||
+          offset < 0 ||
+          offset > item.file.size
+        )
+          return 'fallback';
+        if (offset === item.file.size) {
+          item.uploadUrl = undefined;
+          forgetStored(item);
+          item.state = 'done';
+          item.sent = item.file.size;
+          active = undefined;
+          render(item);
+          void hooks.refresh();
+          void pump();
+          return 'handled';
+        }
+      } else {
+        const created = await fetcher('/api/uploads', {
+          method: 'POST',
+          credentials: 'same-origin',
+          headers: {
+            'Tus-Resumable': '1.0.0',
+            'Upload-Length': String(item.file.size),
+            'Upload-Metadata': encodeMetadata(metadata),
+            [CSRF_HEADER]: csrfToken,
+          },
+          signal: cancel.signal,
+        });
+        if (stopped || item.state !== 'uploading') return 'stopped';
+        if (
+          sessionExpired(created.status) ||
+          [413, 507, 404, 410].includes(created.status)
+        ) {
+          fail(item, created.status);
+          return 'handled';
+        }
+        if (!created.ok) {
+          if (offline(created.status)) hooks.offline();
+          return 'fallback';
+        }
+        const loc = created.headers.get('Location');
+        if (!loc) return 'fallback';
+        const resolved = new URL(loc, location.href).href;
+        if (!allowedURL(resolved)) {
+          fail(
+            item,
+            0,
+            'The host returned an unsafe upload address. Transfer stopped.',
+          );
+          return 'handled';
+        }
+        item.uploadUrl = resolved;
+        if (fingerprint && defaultOptions?.urlStorage) {
+          try {
+            item.urlStorageKey = await defaultOptions.urlStorage.addUpload(
+              fingerprint,
+              {
+                uploadUrl: resolved,
+                size: item.file.size,
+                creationTime: new Date().toUTCString(),
+                metadata,
+                urlStorageKey: '',
+                parallelUploadUrls: [],
+              },
+            );
+          } catch {}
+        }
+        void hooks.refresh();
+      }
+
+      const id = new URL(item.uploadUrl).pathname.slice('/api/uploads/'.length);
+      const result = await hooks.direct.upload(item.file, id, offset, {
+        signal: cancel.signal,
+        pause: pause.signal,
+        onProgress(sent) {
+          if (stopped || item.state !== 'uploading') return;
+          item.sent = sent;
+          item.metrics.progress(sent, item.file.size);
+          render(item);
+        },
+      });
+      if (stopped || item.state !== 'uploading') {
+        item.sent = result.offset;
+        return 'stopped';
+      }
+      if (result.completed) {
+        item.uploadUrl = undefined;
+        forgetStored(item);
+        item.state = 'done';
+        item.sent = item.file.size;
+        active = undefined;
+        render(item);
+        void hooks.refresh();
+        void pump();
+        return 'handled';
+      }
+      item.sent = result.offset;
+      return 'fallback';
+    } catch (error) {
+      if (
+        stopped ||
+        item.state !== 'uploading' ||
+        (error as Error).name === 'AbortError'
+      )
+        return 'stopped';
+      if (error instanceof DirectError) {
+        if (
+          sessionExpired(error.status) ||
+          [413, 507, 404, 410].includes(error.status)
+        ) {
+          fail(item, error.status);
+          return 'handled';
+        }
+        return 'fallback';
+      }
+      if (error instanceof DirectTransportError) return 'fallback';
+      return 'fallback';
+    } finally {
+      item.directCancel = undefined;
+      item.directPause = undefined;
+      item.directDone = undefined;
+      resolveDone();
+    }
+  }
   async function pump() {
     if (active || stopped) return;
     const item = items.find((item) => item.state === 'queued');
@@ -48,9 +307,15 @@ export function setupTransfers(
     item.metrics.reset();
     item.metrics.progress(item.sent, item.file.size);
     render(item);
+    if (!item.upload) {
+      const outcome = await tryDirect(item);
+      if (outcome !== 'fallback') return;
+    }
+    if (stopped || item.state !== 'uploading') return;
     const options: UploadOptions = {
       endpoint: '/api/uploads',
-      chunkSize: 8 * 1024 ** 2,
+      ...(item.uploadUrl ? { uploadUrl: item.uploadUrl } : {}),
+      chunkSize: 32 * 1024 ** 2,
       parallelUploads: 1,
       metadata: {
         filename: item.file.name,
@@ -90,6 +355,8 @@ export function setupTransfers(
         render(item);
       },
       onSuccess() {
+        item.uploadUrl = undefined;
+        forgetStored(item);
         item.state = 'done';
         item.sent = item.file.size;
         active = undefined;
@@ -101,32 +368,19 @@ export function setupTransfers(
         if (stopped || item.state !== 'uploading') return;
         const status =
           (error as DetailedError).originalResponse?.getStatus() || 0;
-        active = undefined;
-        item.state = 'error';
-        item.message = sessionExpired(status)
-          ? 'Session expired. Sign in, then reselect this file.'
-          : status === 413 || status === 507
-            ? 'Not enough space. Delete a copy or wait for expiry, then retry.'
-            : status === 404 || status === 410
-              ? 'Unfinished copy expired. Retry to start a new copy.'
-              : 'Transfer interrupted. Check your connection, then retry.';
-        render(item);
-        hooks.notice(item.message, true);
-        if (sessionExpired(status)) hooks.expired();
-        else {
-          if (offline(status)) hooks.offline();
-          void pump();
-        }
+        fail(item, status);
       },
     };
     try {
       if (!item.upload) {
         item.upload = new Upload(item.file, options);
-        const previous = await item.upload.findPreviousUploads();
-        const safe = previous.find(
-          (upload) => upload.uploadUrl && allowedURL(upload.uploadUrl),
-        );
-        if (safe) item.upload.resumeFromPreviousUpload(safe);
+        if (!item.uploadUrl) {
+          const previous = await item.upload.findPreviousUploads();
+          const safe = previous.find(
+            (upload) => upload.uploadUrl && allowedURL(upload.uploadUrl),
+          );
+          if (safe) item.upload.resumeFromPreviousUpload(safe);
+        }
       }
       if (!stopped && item.state === 'uploading') item.upload.start();
     } catch {
@@ -251,7 +505,29 @@ export function setupTransfers(
     item.state = action === 'pause' ? 'paused' : 'cancelling';
     render(item);
     try {
-      await item.upload?.abort(action === 'cancel');
+      if (action === 'pause') item.directPause?.abort();
+      else item.directCancel?.abort();
+      if (item.directDone) await item.directDone;
+      if (item.upload) await item.upload.abort(action === 'cancel');
+      else if (action === 'cancel' && item.uploadUrl) {
+        if (!allowedURL(item.uploadUrl)) throw new Error('Unsafe upload URL');
+        const deleted = await fetcher(item.uploadUrl, {
+          method: 'DELETE',
+          credentials: 'same-origin',
+          headers: {
+            'Tus-Resumable': '1.0.0',
+            [CSRF_HEADER]: csrfToken,
+          },
+        });
+        if (sessionExpired(deleted.status)) {
+          hooks.expired();
+          return;
+        }
+        if (!deleted.ok && deleted.status !== 404 && deleted.status !== 410)
+          throw new Error('Cancel failed');
+        item.uploadUrl = undefined;
+        forgetStored(item);
+      }
       if (action === 'cancel') {
         item.state = 'cancelled';
         render(item);
@@ -277,7 +553,9 @@ export function setupTransfers(
     stopped = true;
     stopDrop();
     if (confirm.open) confirm.close();
-    for (const item of items)
+    for (const item of items) {
+      item.directPause?.abort();
       if (item.upload) void item.upload.abort(false).catch(() => {});
+    }
   };
 }

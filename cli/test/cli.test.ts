@@ -2,6 +2,8 @@ import { after, before, test } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { createHash, randomBytes } from 'node:crypto';
+import { createServer } from 'node:http';
+import type { AddressInfo } from 'node:net';
 import {
   chmod,
   lstat,
@@ -209,7 +211,6 @@ test(
     const { env, file } = await home();
     const elsewhere = path.join(dir, 'elsewhere.json');
     await writeFile(elsewhere, '{}');
-    // Set it after writing: a umask such as the deploy service's 0077 would mask a create mode.
     await chmod(elsewhere, 0o644);
     await mkdir(path.dirname(file), { recursive: true });
     await symlink(elsewhere, file);
@@ -675,4 +676,164 @@ test('every runtime dependency is bundled into the package', async () => {
     Object.keys(pkg.dependencies).sort(),
     [...pkg.bundleDependencies].sort(),
   );
+});
+
+test('pull handles 0-byte files against the real server', async () => {
+  const { env } = await home();
+  await login(env, ['--name', 'Zero']);
+  const emptyPath = path.join(dir, 'empty.bin');
+  await writeFile(emptyPath, Buffer.alloc(0));
+  const pushed = await run(['push', emptyPath, '--json'], { env });
+  assert.equal(pushed.code, 0, pushed.stderr);
+  const { id } = JSON.parse(pushed.stdout).files[0];
+  const outPath = path.join(dir, 'empty-pulled.bin');
+  const pulled = await run(['pull', id, '-o', outPath, '--json'], { env });
+  assert.equal(pulled.code, 0, pulled.stderr);
+  assert.deepEqual(JSON.parse(pulled.stdout), {
+    id,
+    path: outPath,
+    size: 0,
+  });
+  assert.equal((await readFile(outPath)).length, 0);
+});
+
+test('push uses 32 MiB chunks and pull uses parallel Range + If-Range with ordered writes and mismatch cleanup', async () => {
+  const fileId = '33333333-3333-4333-8333-333333333333';
+  const payload = randomBytes(10 * 1024 * 1024 + 321);
+  let patchCount = 0;
+  let uploadedBytes = 0;
+  let mode: 'range' | 'full200' | 'mismatch' = 'range';
+  let inFlight = 0;
+  let maxInFlight = 0;
+  const rangeHeaders: { range?: string; ifRange?: string }[] = [];
+
+  const server = createServer(async (req, res) => {
+    const url = req.url ?? '';
+    if (url === '/api/uploads' && req.method === 'POST') {
+      uploadedBytes = 0;
+      patchCount = 0;
+      res.writeHead(201, {
+        'Tus-Resumable': '1.0.0',
+        Location: `/api/uploads/${fileId}`,
+      });
+      res.end();
+      return;
+    }
+    if (url === `/api/uploads/${fileId}` && req.method === 'PATCH') {
+      patchCount++;
+      for await (const chunk of req) uploadedBytes += (chunk as Buffer).length;
+      res.writeHead(204, {
+        'Tus-Resumable': '1.0.0',
+        'Upload-Offset': String(uploadedBytes),
+      });
+      res.end();
+      return;
+    }
+    if (url === `/api/files/${fileId}/download` && req.method === 'GET') {
+      const range = req.headers.range;
+      const rawIfRange = req.headers['if-range'];
+      const ifRange = typeof rawIfRange === 'string' ? rawIfRange : undefined;
+      rangeHeaders.push({ range, ifRange });
+      const etag = `"${fileId}"`;
+      if (mode === 'full200') {
+        res.writeHead(200, {
+          ETag: etag,
+          'Content-Length': String(payload.length),
+          'Content-Disposition': `attachment; filename="download"; filename*=UTF-8''big.bin`,
+        });
+        res.end(payload);
+        return;
+      }
+      const m = /^bytes=(\d+)-(\d+)$/.exec(range ?? '');
+      if (!m) {
+        res.writeHead(200, {
+          ETag: etag,
+          'Content-Length': String(payload.length),
+        });
+        res.end(payload);
+        return;
+      }
+      const start = Number(m[1]);
+      const end = Math.min(Number(m[2]), payload.length - 1);
+      if (mode === 'mismatch' && start > 0) {
+        res.writeHead(200, {
+          ETag: '"changed-etag"',
+          'Content-Length': String(payload.length),
+        });
+        res.end(payload);
+        return;
+      }
+      inFlight++;
+      if (inFlight > maxInFlight) maxInFlight = inFlight;
+      if (start === 4 * 1024 * 1024)
+        await new Promise((r) => setTimeout(r, 80));
+      const slice = payload.subarray(start, end + 1);
+      res.writeHead(206, {
+        ETag: etag,
+        'Content-Range': `bytes ${start}-${end}/${payload.length}`,
+        'Content-Length': String(slice.length),
+        'Content-Disposition': `attachment; filename="download"; filename*=UTF-8''big.bin`,
+      });
+      res.end(slice, () => {
+        inFlight--;
+      });
+      return;
+    }
+    res.writeHead(404);
+    res.end();
+  });
+  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+  const origin = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+  const { env: baseEnv } = await home();
+  const env = {
+    ...baseEnv,
+    STORAGI_URL: origin,
+    STORAGI_TOKEN: 'stgi_testtoken',
+  };
+  try {
+    const nineMeg = path.join(dir, 'nine-meg.bin');
+    await writeFile(nineMeg, randomBytes(9 * 1024 * 1024));
+    const pushed = await run(['push', nineMeg, '--json'], { env });
+    assert.equal(pushed.code, 0, pushed.stderr);
+    assert.equal(patchCount, 1);
+
+    const outParallel = path.join(dir, 'parallel.bin');
+    const pulled = await run(['pull', fileId, '-o', outParallel, '--json'], {
+      env,
+    });
+    assert.equal(pulled.code, 0, pulled.stderr);
+    assert.equal(
+      createHash('sha256')
+        .update(await readFile(outParallel))
+        .digest('hex'),
+      createHash('sha256').update(payload).digest('hex'),
+    );
+    assert.equal(rangeHeaders.length, 3);
+    assert.equal(rangeHeaders[0].range, `bytes=0-${4 * 1024 * 1024 - 1}`);
+    assert.equal(rangeHeaders[1].ifRange, `"${fileId}"`);
+    assert.equal(rangeHeaders[2].ifRange, `"${fileId}"`);
+    assert.ok(
+      maxInFlight >= 2,
+      `expected concurrent ranges, got ${maxInFlight}`,
+    );
+
+    mode = 'full200';
+    const out200 = path.join(dir, 'full200.bin');
+    const pulled200 = await run(['pull', fileId, '-o', out200], { env });
+    assert.equal(pulled200.code, 0, pulled200.stderr);
+    assert.equal(
+      createHash('sha256')
+        .update(await readFile(out200))
+        .digest('hex'),
+      createHash('sha256').update(payload).digest('hex'),
+    );
+
+    mode = 'mismatch';
+    const outBad = path.join(dir, 'mismatch.bin');
+    const bad = await run(['pull', fileId, '-o', outBad], { env });
+    assert.equal(bad.code, 1);
+    await assert.rejects(stat(outBad), { code: 'ENOENT' });
+  } finally {
+    await new Promise<void>((resolve) => server.close(() => resolve()));
+  }
 });

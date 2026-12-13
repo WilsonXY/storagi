@@ -79,3 +79,43 @@ test('Pause all and Cancel all reach every transfer they apply to', () => {
   pauseAll.click();
   expect(calls).toEqual(['resume a', 'resume b']);
 });
+
+test('throttles active progress renders to 100 ms with trailing flush and renders state transitions immediately', async () => {
+  vi.useFakeTimers();
+  document.body.innerHTML = shelfHTML;
+  const view = createTransferView(document.body);
+  stop = view.destroy;
+  const t = view.add('fast.bin', 1000, 'down');
+  t.state = 'downloading';
+  view.render(t);
+  const amt = () => document.querySelector('.tr .amt')!.textContent;
+  expect(amt()).toBe('0 B of 1000 B');
+
+  t.sent = 200;
+  view.render(t);
+  expect(amt()).toBe('0 B of 1000 B');
+
+  t.sent = 500;
+  view.render(t);
+  expect(amt()).toBe('0 B of 1000 B');
+
+  await vi.advanceTimersByTimeAsync(100);
+  expect(amt()).toBe('500 B of 1000 B');
+
+  t.sent = 700;
+  view.render(t);
+  expect(amt()).toBe('500 B of 1000 B');
+
+  t.state = 'done';
+  t.sent = 1000;
+  view.render(t);
+  expect(document.querySelector('.tr.done')).not.toBeNull();
+  expect(amt()).toBe('Saved to this device');
+
+  const second = view.add('temp.bin', 500, 'down');
+  second.state = 'downloading';
+  view.render(second);
+  expect(document.querySelectorAll('.tr')).toHaveLength(2);
+  view.remove(second);
+  expect(document.querySelectorAll('.tr')).toHaveLength(1);
+});

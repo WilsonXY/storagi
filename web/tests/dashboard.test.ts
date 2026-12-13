@@ -2548,3 +2548,447 @@ test.each([401, 403])(
     expect(fetcher).not.toHaveBeenCalled();
   },
 );
+
+test('streamDownload coalesces small chunks into 2 MiB writes and uses parallel HTTP Range with If-Range for >= 8 MiB files', async () => {
+  const total = 9 * 1024 * 1024;
+  const full = new Uint8Array(total);
+  for (let i = 0; i < total; i += 4096) full[i] = (i / 4096) & 255;
+  const written: Uint8Array[] = [];
+  const write = vi.fn(async (chunk: Uint8Array) => {
+    written.push(new Uint8Array(chunk));
+  });
+  const close = vi.fn().mockResolvedValue(undefined);
+  const abort = vi.fn().mockResolvedValue(undefined);
+  Object.defineProperty(window, 'showSaveFilePicker', {
+    configurable: true,
+    value: vi.fn().mockResolvedValue({
+      createWritable: async () => ({ write, close, abort }),
+    }),
+  });
+  const rangeRequests: { range: string | null; ifRange: string | null }[] = [];
+  const bigListing = {
+    ...listing,
+    files: [
+      {
+        id: '11111111-1111-4111-8111-111111111111',
+        name: 'large.bin',
+        size: total,
+        uploadedAt: '2026-10-18T12:00:00Z',
+        expiresAt: '2099-11-17T00:00:00Z',
+      },
+    ],
+  };
+  const fetcher = vi.fn(async (url: RequestInfo | URL, init?: RequestInit) => {
+    const u = String(url);
+    if (u === '/api/session')
+      return Response.json({ authenticated: true, csrfToken: 'test-csrf' });
+    if (u === '/api/files') return Response.json(bigListing);
+    if (u.endsWith('/download')) {
+      const headers = new Headers(init?.headers);
+      const range = headers.get('Range');
+      const ifRange = headers.get('If-Range');
+      rangeRequests.push({ range, ifRange });
+      const m = /^bytes=(\d+)-(\d+)$/.exec(range ?? '');
+      expect(m).not.toBeNull();
+      const start = Number(m![1]);
+      const end = Math.min(Number(m![2]), total - 1);
+      if (start === 4 * 1024 * 1024)
+        await new Promise((r) => setTimeout(r, 20));
+      const body = full.subarray(start, end + 1);
+      return new Response(body, {
+        status: 206,
+        headers: {
+          ETag: '"11111111-1111-4111-8111-111111111111"',
+          'Content-Range': `bytes ${start}-${end}/${total}`,
+          'Content-Length': String(body.byteLength),
+        },
+      });
+    }
+    return Response.json({});
+  });
+  try {
+    await mount(fetcher as unknown as ReturnType<typeof service>['fetcher']);
+    click('[data-dl="11111111-1111-4111-8111-111111111111"]');
+    await vi.waitFor(() =>
+      expect(document.querySelector('.tr.done')).not.toBeNull(),
+    );
+    expect(rangeRequests.length).toBe(3);
+    expect(rangeRequests[0]).toEqual({
+      range: `bytes=0-${4 * 1024 * 1024 - 1}`,
+      ifRange: null,
+    });
+    expect(rangeRequests[1].ifRange).toBe(
+      '"11111111-1111-4111-8111-111111111111"',
+    );
+    expect(rangeRequests[2].ifRange).toBe(
+      '"11111111-1111-4111-8111-111111111111"',
+    );
+    expect(close).toHaveBeenCalledOnce();
+    const out = new Uint8Array(
+      written.reduce((sum, c) => sum + c.byteLength, 0),
+    );
+    let off = 0;
+    for (const c of written) {
+      out.set(c, off);
+      off += c.byteLength;
+    }
+    expect(out.byteLength).toBe(total);
+    for (let i = 0; i < total; i += 4096) expect(out[i]).toBe(full[i]);
+  } finally {
+    delete (window as Window & { showSaveFilePicker?: unknown })
+      .showSaveFilePicker;
+  }
+});
+
+test('streamDownload prefers direct WebRTC and resumes seamlessly via HTTP Range + If-Range on channel drop', async () => {
+  const full = new Uint8Array([1, 2, 3, 4, 5, 6, 7, 8, 9, 10]);
+  const written: Uint8Array[] = [];
+  Object.defineProperty(window, 'showSaveFilePicker', {
+    configurable: true,
+    value: vi.fn().mockResolvedValue({
+      createWritable: async () => ({
+        write: async (chunk: Uint8Array) => {
+          written.push(new Uint8Array(chunk));
+        },
+        close: vi.fn().mockResolvedValue(undefined),
+        abort: vi.fn().mockResolvedValue(undefined),
+      }),
+    }),
+  });
+  class DropChannel extends EventTarget {
+    readyState: RTCDataChannelState = 'connecting';
+    binaryType: BinaryType = 'blob';
+    bufferedAmount = 0;
+    bufferedAmountLowThreshold = 0;
+    send(data: string) {
+      const msg = JSON.parse(data);
+      if (msg.op === 'download') {
+        queueMicrotask(() => {
+          this.dispatchEvent(
+            new MessageEvent('message', {
+              data: JSON.stringify({
+                op: 'download-ready',
+                id: msg.id,
+                size: full.byteLength,
+                etag: '"direct-etag"',
+              }),
+            }),
+          );
+          this.dispatchEvent(
+            new MessageEvent('message', { data: full.slice(0, 4).buffer }),
+          );
+          this.close();
+        });
+      }
+    }
+    open() {
+      this.readyState = 'open';
+      this.dispatchEvent(new Event('open'));
+    }
+    close() {
+      if (this.readyState === 'closed') return;
+      this.readyState = 'closed';
+      this.dispatchEvent(new Event('close'));
+    }
+  }
+  class DropPeer extends EventTarget {
+    iceGatheringState: RTCIceGatheringState = 'complete';
+    connectionState: RTCPeerConnectionState = 'connected';
+    localDescription: RTCSessionDescriptionInit | null = null;
+    channel: DropChannel | null = null;
+    createDataChannel() {
+      this.channel = new DropChannel();
+      return this.channel as unknown as RTCDataChannel;
+    }
+    async createOffer(): Promise<RTCSessionDescriptionInit> {
+      return { type: 'offer', sdp: 'v=0\r\n' };
+    }
+    async setLocalDescription(desc: RTCSessionDescriptionInit) {
+      this.localDescription = desc;
+    }
+    async setRemoteDescription() {
+      queueMicrotask(() => this.channel?.open());
+    }
+    close() {
+      this.channel?.close();
+    }
+  }
+  vi.stubGlobal('RTCPeerConnection', DropPeer);
+
+  const seenRanges: { range: string | null; ifRange: string | null }[] = [];
+  const fetcher = vi.fn(async (url: RequestInfo | URL, init?: RequestInit) => {
+    const u = String(url);
+    if (u === '/api/session')
+      return Response.json({ authenticated: true, csrfToken: 'test-csrf' });
+    if (u === '/api/direct/offer') return Response.json({ sdp: 'v=0\r\n' });
+    if (u === '/api/files')
+      return Response.json({
+        ...listing,
+        files: [{ ...listing.files[1], size: full.byteLength }],
+      });
+    if (u.endsWith('/download')) {
+      const h = new Headers(init?.headers);
+      seenRanges.push({
+        range: h.get('Range'),
+        ifRange: h.get('If-Range'),
+      });
+      const tail = full.slice(4);
+      return new Response(tail, {
+        status: 206,
+        headers: {
+          ETag: '"direct-etag"',
+          'Content-Range': `bytes 4-9/${full.byteLength}`,
+          'Content-Length': String(tail.byteLength),
+        },
+      });
+    }
+    return Response.json({});
+  });
+  try {
+    await mount(fetcher as unknown as ReturnType<typeof service>['fetcher']);
+    click('[data-dl="new-id"]');
+    await vi.waitFor(() =>
+      expect(document.querySelector('.tr.done')).not.toBeNull(),
+    );
+    expect(seenRanges).toEqual([
+      { range: 'bytes=4-9', ifRange: '"direct-etag"' },
+    ]);
+    const combined = Array.from(
+      written.reduce((acc, c) => {
+        const next = new Uint8Array(acc.length + c.length);
+        next.set(acc);
+        next.set(c, acc.length);
+        return next;
+      }, new Uint8Array(0)),
+    );
+    expect(combined).toEqual(Array.from(full));
+  } finally {
+    delete (window as Window & { showSaveFilePicker?: unknown })
+      .showSaveFilePicker;
+  }
+});
+
+test('download without picker uses direct WebRTC Blob download for <= 64 MiB and falls back to browser link on drop', async () => {
+  let drop = false;
+  class BlobChannel extends EventTarget {
+    readyState: RTCDataChannelState = 'connecting';
+    binaryType: BinaryType = 'blob';
+    bufferedAmount = 0;
+    bufferedAmountLowThreshold = 0;
+    send(data: string) {
+      const msg = JSON.parse(data);
+      if (msg.op === 'download') {
+        queueMicrotask(() => {
+          if (drop) {
+            this.close();
+            return;
+          }
+          this.dispatchEvent(
+            new MessageEvent('message', {
+              data: JSON.stringify({
+                op: 'download-ready',
+                id: msg.id,
+                size: 4,
+                etag: '"blob-etag"',
+              }),
+            }),
+          );
+          this.dispatchEvent(
+            new MessageEvent('message', {
+              data: new Uint8Array([65, 66, 67, 68]).buffer,
+            }),
+          );
+          this.dispatchEvent(
+            new MessageEvent('message', {
+              data: JSON.stringify({
+                op: 'download-done',
+                id: msg.id,
+                bytes: 4,
+              }),
+            }),
+          );
+        });
+      }
+    }
+    open() {
+      this.readyState = 'open';
+      this.dispatchEvent(new Event('open'));
+    }
+    close() {
+      if (this.readyState === 'closed') return;
+      this.readyState = 'closed';
+      this.dispatchEvent(new Event('close'));
+    }
+  }
+  class BlobPeer extends EventTarget {
+    iceGatheringState: RTCIceGatheringState = 'complete';
+    connectionState: RTCPeerConnectionState = 'connected';
+    localDescription: RTCSessionDescriptionInit | null = null;
+    channel: BlobChannel | null = null;
+    createDataChannel() {
+      this.channel = new BlobChannel();
+      return this.channel as unknown as RTCDataChannel;
+    }
+    async createOffer(): Promise<RTCSessionDescriptionInit> {
+      return { type: 'offer', sdp: 'v=0\r\n' };
+    }
+    async setLocalDescription(desc: RTCSessionDescriptionInit) {
+      this.localDescription = desc;
+    }
+    async setRemoteDescription() {
+      queueMicrotask(() => this.channel?.open());
+    }
+    close() {
+      this.channel?.close();
+    }
+  }
+  vi.stubGlobal('RTCPeerConnection', BlobPeer);
+  const createObjectURL = vi.fn(() => 'blob:storagi-test');
+  const revokeObjectURL = vi.fn();
+  vi.stubGlobal(
+    'URL',
+    Object.assign(URL, { createObjectURL, revokeObjectURL }),
+  );
+  const clickedHrefs: string[] = [];
+  const origClick = HTMLAnchorElement.prototype.click;
+  HTMLAnchorElement.prototype.click = function () {
+    clickedHrefs.push(this.getAttribute('href') ?? '');
+  };
+  const fetcher = vi.fn(async (url: RequestInfo | URL) => {
+    const u = String(url);
+    if (u === '/api/session')
+      return Response.json({ authenticated: true, csrfToken: 'test-csrf' });
+    if (u === '/api/direct/offer') return Response.json({ sdp: 'v=0\r\n' });
+    return Response.json(listing);
+  });
+  try {
+    vi.stubGlobal('innerWidth', 1440);
+    await mount(fetcher as unknown as ReturnType<typeof service>['fetcher']);
+    const ev1 = new MouseEvent('click', { bubbles: true, cancelable: true });
+    document
+      .querySelector<HTMLAnchorElement>('[data-dl="new-id"]')!
+      .dispatchEvent(ev1);
+    expect(ev1.defaultPrevented).toBe(true);
+    await vi.waitFor(() =>
+      expect(document.querySelector('.tr.done')).not.toBeNull(),
+    );
+    expect(createObjectURL).toHaveBeenCalledOnce();
+    expect(clickedHrefs).toContain('blob:storagi-test');
+
+    drop = true;
+    const ev2 = new MouseEvent('click', { bubbles: true, cancelable: true });
+    document
+      .querySelector<HTMLAnchorElement>('[data-dl="new-id"]')!
+      .dispatchEvent(ev2);
+    expect(ev2.defaultPrevented).toBe(true);
+    await vi.waitFor(() =>
+      expect(clickedHrefs).toContain('/api/files/new-id/download'),
+    );
+    expect(document.querySelector('.tr.error')).toBeNull();
+  } finally {
+    HTMLAnchorElement.prototype.click = origClick;
+  }
+});
+
+test('direct download closing right after the final byte finishes cleanly without an inverted Range request', async () => {
+  const payload = new Uint8Array([1, 2, 3, 4, 5, 6]);
+  class DropAtEndChannel extends EventTarget {
+    readyState: RTCDataChannelState = 'connecting';
+    binaryType: BinaryType = 'blob';
+    bufferedAmount = 0;
+    bufferedAmountLowThreshold = 0;
+    send(data: string | ArrayBuffer) {
+      if (typeof data === 'string') {
+        const msg = JSON.parse(data);
+        if (msg.op === 'download') {
+          queueMicrotask(() => {
+            this.dispatchEvent(
+              new MessageEvent('message', {
+                data: JSON.stringify({
+                  op: 'download-ready',
+                  id: msg.id,
+                  size: payload.byteLength,
+                  etag: '"end-etag"',
+                }),
+              }),
+            );
+            this.dispatchEvent(
+              new MessageEvent('message', { data: payload.buffer.slice(0) }),
+            );
+            this.close();
+          });
+        }
+      }
+    }
+    open() {
+      this.readyState = 'open';
+      this.dispatchEvent(new Event('open'));
+    }
+    close() {
+      if (this.readyState === 'closed') return;
+      this.readyState = 'closed';
+      this.dispatchEvent(new Event('close'));
+    }
+  }
+  class DropAtEndPeer extends EventTarget {
+    iceGatheringState: RTCIceGatheringState = 'complete';
+    connectionState: RTCPeerConnectionState = 'connected';
+    localDescription: RTCSessionDescriptionInit | null = null;
+    channel: DropAtEndChannel | null = null;
+    createDataChannel() {
+      this.channel = new DropAtEndChannel();
+      return this.channel as unknown as RTCDataChannel;
+    }
+    async createOffer(): Promise<RTCSessionDescriptionInit> {
+      return { type: 'offer', sdp: 'v=0\r\n' };
+    }
+    async setLocalDescription(desc: RTCSessionDescriptionInit) {
+      this.localDescription = desc;
+    }
+    async setRemoteDescription() {
+      queueMicrotask(() => this.channel?.open());
+    }
+    close() {
+      this.channel?.close();
+    }
+  }
+  vi.stubGlobal('RTCPeerConnection', DropAtEndPeer);
+  const written: Uint8Array[] = [];
+  let closed = false;
+  Object.defineProperty(window, 'showSaveFilePicker', {
+    configurable: true,
+    value: vi.fn(async () => ({
+      createWritable: async () => ({
+        write: async (chunk: Uint8Array) => {
+          written.push(new Uint8Array(chunk));
+        },
+        close: async () => {
+          closed = true;
+        },
+        abort: async () => {},
+      }),
+    })),
+  });
+  const downloadCalls: string[] = [];
+  const fetcher = vi.fn(async (url: RequestInfo | URL) => {
+    const u = String(url);
+    if (u.includes('/download')) downloadCalls.push(u);
+    if (u === '/api/session')
+      return Response.json({ authenticated: true, csrfToken: 'test-csrf' });
+    if (u === '/api/direct/offer') return Response.json({ sdp: 'v=0\r\n' });
+    return Response.json(listing);
+  });
+  try {
+    await mount(fetcher as unknown as ReturnType<typeof service>['fetcher']);
+    document.querySelector<HTMLAnchorElement>('[data-dl="new-id"]')!.click();
+    await vi.waitFor(() =>
+      expect(document.querySelector('.tr.done')).not.toBeNull(),
+    );
+    expect(closed).toBe(true);
+    expect(downloadCalls).toHaveLength(0);
+    expect(Array.from(written[0])).toEqual([1, 2, 3, 4, 5, 6]);
+  } finally {
+    delete (window as Window & { showSaveFilePicker?: unknown })
+      .showSaveFilePicker;
+  }
+});

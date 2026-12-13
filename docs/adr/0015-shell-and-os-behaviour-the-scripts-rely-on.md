@@ -10,7 +10,9 @@ Like [ADR 0014](0014-browser-behaviour-the-dashboard-relies-on.md), these are co
 - **Netlink for the dedicated tailscaled** (`deploy/tailscaled-storagi.service`). `RestrictAddressFamilies` keeps `AF_NETLINK` so tailscaled can follow the host's network changes.
 - **Windows config rename** (`cli/src/storagi.ts`, `login`). Antivirus or indexing can hold the new config file for a moment, so the rename over the old one retries briefly on `EPERM`, `EBUSY` or `EACCES`.
 - **Windows `npm`** (`cli/src/storagi.ts`, `update`). `npm` is `npm.cmd` on Windows, which Node starts only through a shell, and the shell would parse the shelf URL; the CLI runs the `npm-cli.js` that ships with `node.exe` directly instead.
+- **`chmod` after `writeFile` in CLI symlink test** (`cli/test/cli.test.ts`). `storagi-autodeploy.service` runs `npm run check` with `UMask=0077`, which masks a `writeFile` create mode down to `0o600`, so the test sets `0o644` with `chmod` after creating the file.
+- **Deploy-host test time limits** (`web/vite.config.ts`, `server/test/download-lifecycle.test.ts`, `server/test/interruption.test.ts`). Auto-deploy runs `npm run check` on a busy 4-core host, so Vitest uses `testTimeout: 20000`, `promptly` waits 10 s (a paused download blocks forever), and the tus lock-drain test aborts at 20 s (before tus's 30 s acquire timeout) with a 15 s elapsed budget over tus's 3 s drain.
 
 ## Evidence
 
-Stages 39-74, the auto-deploy stages, stage 134 (pre-commit hook), and the comment audit (stages 296 and 297).
+Stages 39-74, the auto-deploy stages, stage 134 (pre-commit hook), stage 295 (deploy-host test time limits), and the comment audit (stages 296 and 297).

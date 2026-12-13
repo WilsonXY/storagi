@@ -1,5 +1,6 @@
 import { createApp } from './app.js';
 import { loadConfig } from './config.js';
+import { cleanupDirectRuntime } from './direct.js';
 
 try {
   const config = loadConfig(process.env);
@@ -18,10 +19,13 @@ try {
   const stop = () => {
     if (stopping) return;
     stopping = true;
-    void app.close().catch(() => {
-      console.error('Graceful shutdown failed');
-      process.exitCode = 1;
-    });
+    void app
+      .close()
+      .catch(() => {
+        console.error('Graceful shutdown failed');
+        process.exitCode = 1;
+      })
+      .finally(() => cleanupDirectRuntime());
   };
   process.once('SIGINT', stop);
   process.once('SIGTERM', stop);

@@ -5,7 +5,7 @@ import path from 'node:path';
 import { readFile, open, mkdir, realpath } from 'node:fs/promises';
 import { pipeline } from 'node:stream/promises';
 import { spawn } from 'node:child_process';
-import { Transfers, FileLocks } from './transfers.js';
+import { Transfers, FileLocks, TRANSFER_HIGH_WATER_MARK } from './transfers.js';
 import { serveShell, defaultWebDir, defaultReleaseDir } from './static.js';
 import { timingSafeEqual } from 'node:crypto';
 import type * as oidc from 'openid-client';
@@ -24,6 +24,7 @@ import {
   type TextListing,
 } from './contract.js';
 import { shelfLifecycle } from './shelf.js';
+import { DirectTransfers } from './direct.js';
 export type AppOptions = {
   oidc?: oidc.Configuration;
   now?: () => number;
@@ -278,7 +279,8 @@ export async function createApp(config: Config, options: AppOptions = {}) {
   }
   const agents = new Agents(storage),
     transfers = new Transfers(storage),
-    locks = new FileLocks();
+    locks = new FileLocks(),
+    direct = new DirectTransfers(config.origin, storage, transfers, locks);
   function principal(
     cookie: string | null | undefined,
     authorization: string | null | undefined,
@@ -525,7 +527,12 @@ export async function createApp(config: Config, options: AppOptions = {}) {
             res.setTimeout(30000, () => res.destroy());
             res.writeHead(status);
             await pipeline(
-              file.createReadStream({ start, end, autoClose: false }),
+              file.createReadStream({
+                start,
+                end,
+                autoClose: false,
+                highWaterMark: TRANSFER_HIGH_WATER_MARK,
+              }),
               res,
             );
           } finally {
@@ -699,6 +706,29 @@ export async function createApp(config: Config, options: AppOptions = {}) {
         agents.disconnect(match[1]);
         res.writeHead(204);
         res.end();
+      },
+    },
+    {
+      method: ['POST'],
+      path: '/api/direct/offer',
+      access: 'owner',
+      limit: 64 * 1024,
+      handle: async ({ req, res, c, limit, recheck }) => {
+        const body = await readJSON(req, limit, 'direct offer');
+        if (
+          !body ||
+          typeof body !== 'object' ||
+          Array.isArray(body) ||
+          typeof (body as { sdp?: unknown }).sdp !== 'string' ||
+          !(body as { sdp: string }).sdp.trim()
+        )
+          throw new HttpError(400, 'Valid SDP offer required');
+        recheck();
+        const sessionToken = c[SESSION] || '';
+        const sdp = await direct.accept((body as { sdp: string }).sdp, () =>
+          Boolean(auth.session(sessionToken)),
+        );
+        json(res, 200, { sdp });
       },
     },
     {
@@ -899,6 +929,7 @@ export async function createApp(config: Config, options: AppOptions = {}) {
   server.requestTimeout = 15 * 60000;
   async function close() {
     stopCleanup();
+    await direct.close();
     if (server.listening)
       await new Promise<void>((resolve, reject) =>
         server.close((error) => (error ? reject(error) : resolve())),
