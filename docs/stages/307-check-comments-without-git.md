@@ -4,7 +4,7 @@
 - Started / completed: 2026-12-13 (Asia/Kuala_Lumpur)
 - Coordinator thread: T3 thread `075e25b6-a104-4ba8-8083-e0675ee3d59e` (made this change itself; small two-file bugfix)
 - Agent/task/thread identifiers: coordinator only; reviews in [308](308-check-comments-without-git-reviews.md)
-- Provider/model/effort: Antigravity `gemini-4-neon`, `thought_level: high` (runtime inherited configuration)
+- Provider/model/effort: Antigravity `gemini-4-neon-high` (confirmed from session transcript `b660ef41…`)
 - Workspace/branch and starting commit: `fix/check-comments-archive` from `origin/main` at `3003363` (`v1.2.2`)
 - Scope and acceptance criteria: `v1.2.2` failed `storagi-autodeploy` because `scripts/deploy.sh` builds from a `git archive` staging directory (no `.git`) and runs `npm run check` → `node scripts/check-comments.mjs`, which crashed on `git ls-files -z`. Make `scripts/check-comments.mjs` work in non-git archive trees as well as git checkouts/worktrees, keep auto-deploy running the full `npm run check` suite per the owner's explicit preference, and fix the back-to-back direct download `409` race exposed during `umask 077` verification.
 
@@ -14,8 +14,8 @@
 - **Check `existsSync(join(root, '.git'))` before calling `git ls-files -z`.**
   - When `.git` exists (directory in a clone, file in a git worktree), `listFiles` keeps using `git ls-files -z` so untracked local scratch files in a developer checkout are never scanned.
   - When `.git` is absent (such as `scripts/deploy.sh`'s `git archive` staging directory, even if nested under an unrelated parent git repository where `git ls-files` would silently return empty), `listFiles` recursively walks `root` using `readdirSync(..., { withFileTypes: true })`, skips `.git`, `node_modules`, and `dist` directories at any depth, collects regular files with `/` separators, and returns them sorted.
-  - Verified that walking a fresh `git archive HEAD` tree yields the exact same 538 files as `git ls-files -z`.
-- **Clear `activeOp` and close handles before emitting terminal direct-transfer control frames.** During remote verification, `server/test/direct.test.ts` (`direct download streams full and offset-resumed files with exact byte integrity`) hit `409 Transfer already in progress` on the second back-to-back download because `server/src/direct.ts` sent `download-done` before awaiting `file.close()`, releasing the pin, and calling `onDone()`. In both `startDownload` and `startUpload`, `onDone()` (and handle cleanup/pin release) now runs before sending `download-done`, `upload-done`, or `error`, guaranteeing the channel is ready as soon as the client receives the terminal frame.
+  - Verified that walking a fresh `git archive HEAD` tree yields the exact same files as `git ls-files -z` (538 at `3003363`, 539 at `1def5b5`).
+- **Clear `activeOp` and close handles before emitting terminal direct-transfer control frames.** During remote verification, `server/test/direct.test.ts` (`direct download streams full and offset-resumed files with exact byte integrity`) hit `409 Transfer already in progress` on the second back-to-back download because `server/src/direct.ts` sent `download-done` before awaiting `file.close()`, releasing the pin, and calling `onDone()`. In both `startDownload` and `startUpload`, `onDone()` (and handle cleanup/pin release) now runs before sending `download-done`, `upload-done`, or `error`, guaranteeing the channel is ready as soon as the client receives the terminal frame. (The mid-download `401` session revocation path still calls `this.revoke(dc)` immediately, which sets `this.revoked = true` so subsequent frames are ignored while `finally` completes handle/pin cleanup.)
 
 ## Changes
 

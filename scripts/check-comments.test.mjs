@@ -2,8 +2,9 @@ import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join, resolve } from 'node:path';
+import { join } from 'node:path';
 import { test } from 'node:test';
+import { fileURLToPath } from 'node:url';
 import {
   compare,
   findComments,
@@ -129,7 +130,9 @@ test('--update only lowers the baseline and drops files that reach zero', () => 
 
 test('listFiles and CLI work without a .git directory, skipping node_modules and dist', () => {
   const dir = mkdtempSync(join(tmpdir(), 'storagi-check-comments-'));
-  const script = resolve('scripts/check-comments.mjs');
+  const script = fileURLToPath(
+    new URL('./check-comments.mjs', import.meta.url),
+  );
   try {
     mkdirSync(join(dir, 'scripts'), { recursive: true });
     mkdirSync(join(dir, 'server/src'), { recursive: true });
