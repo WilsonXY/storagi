@@ -1,6 +1,7 @@
 import {
   Upload,
   canStoreURLs,
+  defaultOptions,
   type DetailedError,
   type UploadOptions,
 } from 'tus-js-client';
@@ -14,6 +15,7 @@ type Item = Transfer & {
   file: File;
   upload?: Upload;
   uploadUrl?: string;
+  urlStorageKey?: string;
   directCancel?: AbortController;
   directPause?: AbortController;
   directDone?: Promise<void>;
@@ -62,9 +64,18 @@ export function setupTransfers(
   const render = (item: Item) => {
     if (!stopped) hooks.view.render(item);
   };
+  const forgetStored = (item: Item) => {
+    const key = item.urlStorageKey;
+    item.urlStorageKey = undefined;
+    if (key && defaultOptions?.urlStorage)
+      void defaultOptions.urlStorage.removeUpload(key).catch(() => {});
+  };
   function fail(item: Item, status: number, customMessage?: string) {
     if (stopped || item.state !== 'uploading') return;
-    if (status === 404 || status === 410) item.uploadUrl = undefined;
+    if (status === 404 || status === 410) {
+      item.uploadUrl = undefined;
+      forgetStored(item);
+    }
     active = undefined;
     item.state = 'error';
     item.message =
@@ -102,6 +113,37 @@ export function setupTransfers(
       if (!connected) return 'fallback';
 
       let offset = 0;
+      const metadata = {
+        filename: item.file.name,
+        filetype: item.file.type || 'application/octet-stream',
+      };
+      let fingerprint: string | undefined;
+      if (
+        canStoreURLs &&
+        defaultOptions?.fingerprint &&
+        defaultOptions?.urlStorage
+      ) {
+        try {
+          fingerprint = await defaultOptions.fingerprint(item.file, {
+            endpoint: '/api/uploads',
+            metadata,
+          });
+          if (!item.uploadUrl) {
+            const previous =
+              await defaultOptions.urlStorage.findUploadsByFingerprint(
+                fingerprint,
+              );
+            const safe = previous.find(
+              (entry) => entry.uploadUrl && allowedURL(entry.uploadUrl),
+            );
+            if (safe?.uploadUrl) {
+              item.uploadUrl = safe.uploadUrl;
+              item.urlStorageKey = safe.urlStorageKey ?? undefined;
+            }
+          }
+        } catch {}
+      }
+      if (stopped || item.state !== 'uploading') return 'stopped';
       if (item.uploadUrl) {
         if (!allowedURL(item.uploadUrl)) {
           fail(
@@ -139,6 +181,7 @@ export function setupTransfers(
           return 'fallback';
         if (offset === item.file.size) {
           item.uploadUrl = undefined;
+          forgetStored(item);
           item.state = 'done';
           item.sent = item.file.size;
           active = undefined;
@@ -154,10 +197,7 @@ export function setupTransfers(
           headers: {
             'Tus-Resumable': '1.0.0',
             'Upload-Length': String(item.file.size),
-            'Upload-Metadata': encodeMetadata({
-              filename: item.file.name,
-              filetype: item.file.type || 'application/octet-stream',
-            }),
+            'Upload-Metadata': encodeMetadata(metadata),
             [CSRF_HEADER]: csrfToken,
           },
           signal: cancel.signal,
@@ -186,6 +226,21 @@ export function setupTransfers(
           return 'handled';
         }
         item.uploadUrl = resolved;
+        if (fingerprint && defaultOptions?.urlStorage) {
+          try {
+            item.urlStorageKey = await defaultOptions.urlStorage.addUpload(
+              fingerprint,
+              {
+                uploadUrl: resolved,
+                size: item.file.size,
+                creationTime: new Date().toUTCString(),
+                metadata,
+                urlStorageKey: '',
+                parallelUploadUrls: [],
+              },
+            );
+          } catch {}
+        }
         void hooks.refresh();
       }
 
@@ -206,6 +261,7 @@ export function setupTransfers(
       }
       if (result.completed) {
         item.uploadUrl = undefined;
+        forgetStored(item);
         item.state = 'done';
         item.sent = item.file.size;
         active = undefined;
@@ -215,7 +271,7 @@ export function setupTransfers(
         return 'handled';
       }
       item.sent = result.offset;
-      return 'stopped';
+      return 'fallback';
     } catch (error) {
       if (
         stopped ||
@@ -300,6 +356,7 @@ export function setupTransfers(
       },
       onSuccess() {
         item.uploadUrl = undefined;
+        forgetStored(item);
         item.state = 'done';
         item.sent = item.file.size;
         active = undefined;
@@ -469,6 +526,7 @@ export function setupTransfers(
         if (!deleted.ok && deleted.status !== 404 && deleted.status !== 410)
           throw new Error('Cancel failed');
         item.uploadUrl = undefined;
+        forgetStored(item);
       }
       if (action === 'cancel') {
         item.state = 'cancelled';

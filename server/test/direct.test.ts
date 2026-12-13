@@ -192,7 +192,8 @@ test('direct WebRTC upload completes multi-chunk transfer with exact SHA-256 and
       client.dc.sendMessageBinary(
         payload.subarray(pos, Math.min(pos + 64 * 1024, payload.length)),
       );
-    const done = await client.nextControl();
+    let done = await client.nextControl();
+    while (done.op === 'upload-ack') done = await client.nextControl();
     assert.deepEqual(done, {
       op: 'upload-done',
       id,
@@ -420,7 +421,10 @@ test('direct transfer rejects revoked session before and during streaming with 4
     ]);
 
     client2.dc.sendMessageBinary(chunk);
-    assert.deepEqual(await client2.nextControl(), {
+    let revokedMsg = await client2.nextControl();
+    while (revokedMsg.op === 'upload-ack')
+      revokedMsg = await client2.nextControl();
+    assert.deepEqual(revokedMsg, {
       op: 'error',
       status: 401,
       error: 'Authentication required',
@@ -570,5 +574,110 @@ test('direct transfer caps concurrent peers at 4 and app.close tears down open p
       extraPc?.close();
     } catch {}
     for (const c of clients) c.close();
+  }
+});
+
+test('direct upload emits upload-ack with id and enforces single channel per peer and download-ack window', async () => {
+  const payload = randomBytes(3 * 1024 * 1024 + 17);
+  const f = await fixture(8 * 1024 * 1024);
+  let client: ClientChannel | undefined;
+  let extraDc: DataChannel | undefined;
+  try {
+    const { id } = await createUpload(f, payload.length, 'acked.bin');
+    client = await connectDirect(f);
+    extraDc = client.pc.createDataChannel('storagi');
+    let extraClosed = false;
+    const extraClosedP = new Promise<void>((resolve) => {
+      extraDc!.onClosed(() => {
+        extraClosed = true;
+        resolve();
+      });
+    });
+    await Promise.race([
+      extraClosedP,
+      delay(2000).then(() => {
+        throw new Error('Expected second DataChannel on same peer to close');
+      }),
+    ]);
+    assert.equal(extraClosed, true);
+
+    client.dc.sendMessage(JSON.stringify({ op: 'upload', id, offset: 0 }));
+    assert.deepEqual(await client.nextControl(), {
+      op: 'upload-ready',
+      id,
+      offset: 0,
+    });
+    const acks: number[] = [];
+    let pos = 0;
+    let done: Record<string, unknown> | undefined;
+    while (pos < payload.length) {
+      const end = Math.min(pos + 64 * 1024, payload.length);
+      client.dc.sendMessageBinary(payload.subarray(pos, end));
+      pos = end;
+      if (pos % (1024 * 1024) === 0) {
+        const msg = await client.nextControl();
+        if (msg.op === 'upload-ack') {
+          assert.equal(msg.id, id);
+          acks.push(msg.offset as number);
+        } else if (msg.op === 'upload-done') {
+          done = msg;
+        }
+      }
+    }
+    while (!done) {
+      const msg = await client.nextControl();
+      if (msg.op === 'upload-ack') {
+        assert.equal(msg.id, id);
+        acks.push(msg.offset as number);
+      } else {
+        done = msg;
+      }
+    }
+    assert.ok(acks.length >= 2, 'expected periodic upload-ack frames');
+    assert.deepEqual(done, {
+      op: 'upload-done',
+      id,
+      offset: payload.length,
+      completed: true,
+    });
+
+    client.dc.sendMessage(JSON.stringify({ op: 'download', id, offset: 0 }));
+    const ready = await client.nextControl();
+    assert.equal(ready.op, 'download-ready');
+    assert.equal(ready.id, id);
+    let dlBytes = 0;
+    let acked = 0;
+    const chunks: Buffer[] = [];
+    let dlDone: Record<string, unknown> | undefined;
+    while (!dlDone) {
+      const msg = await client.nextMessage();
+      if (typeof msg === 'string') {
+        dlDone = JSON.parse(msg) as Record<string, unknown>;
+      } else {
+        chunks.push(msg);
+        dlBytes += msg.length;
+        if (dlBytes - acked >= 512 * 1024) {
+          acked = dlBytes;
+          client.dc.sendMessage(
+            JSON.stringify({ op: 'download-ack', id, offset: acked }),
+          );
+        }
+      }
+    }
+    assert.deepEqual(dlDone, {
+      op: 'download-done',
+      id,
+      bytes: payload.length,
+    });
+    assert.equal(
+      createHash('sha256').update(Buffer.concat(chunks)).digest('hex'),
+      createHash('sha256').update(payload).digest('hex'),
+    );
+  } finally {
+    try {
+      extraDc?.close();
+    } catch {}
+    client?.close();
+    await f.close();
   }
 });

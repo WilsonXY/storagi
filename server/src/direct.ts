@@ -1,9 +1,4 @@
-import {
-  PeerConnection,
-  cleanup as cleanupRtc,
-  type DataChannel,
-  type RtcConfig,
-} from 'node-datachannel';
+import type { DataChannel, PeerConnection, RtcConfig } from 'node-datachannel';
 import type { WriteStream } from 'node:fs';
 import { open, stat } from 'node:fs/promises';
 import path from 'node:path';
@@ -18,15 +13,41 @@ const ID = /^[a-f0-9-]{36}$/;
 const MAX_PEERS = 4;
 const MAX_MESSAGE_SIZE = 262144;
 const IDLE_TIMEOUT_MS = 60_000;
+const OP_INACTIVITY_MS = 30_000;
+const DISCONNECT_GRACE_MS = 5_000;
 const GATHER_TIMEOUT_MS = 5_000;
 const SESSION_CHECK_INTERVAL = 2 * 1024 * 1024;
 const DOWNLOAD_CHUNK_SIZE = 64 * 1024;
+const ACK_INTERVAL = 512 * 1024;
+const FLOW_WINDOW = 2 * 1024 * 1024;
+const UPLOAD_BUFFER_CAP = 4 * 1024 * 1024;
 const BUFFERED_LOW_THRESHOLD = 256 * 1024;
 const BUFFERED_HIGH_WATER = 1024 * 1024;
 const STUN_SERVERS = [
   'stun:stun.l.google.com:19302',
   'stun:stun.cloudflare.com:3478',
 ];
+
+type RtcModule = typeof import('node-datachannel');
+let rtcModule: RtcModule | null = null;
+let rtcLoading: Promise<RtcModule | null> | null = null;
+
+async function loadRtc(): Promise<RtcModule | null> {
+  if (rtcModule) return rtcModule;
+  if (!rtcLoading) {
+    rtcLoading = import('node-datachannel')
+      .then((mod) => {
+        rtcModule = mod;
+        return mod;
+      })
+      .catch(() => null);
+  }
+  return rtcLoading;
+}
+
+export function cleanupDirectRuntime(): void {
+  rtcModule?.cleanup();
+}
 
 function rtcConfigFor(origin: string): RtcConfig {
   const host = new URL(origin).hostname;
@@ -53,13 +74,23 @@ function sendControl(dc: DataChannel, payload: Record<string, unknown>): void {
   } catch {}
 }
 
-function sendError(dc: DataChannel, status: number, error: string): void {
-  sendControl(dc, { op: 'error', status, error });
+function sendError(
+  dc: DataChannel,
+  status: number,
+  error: string,
+  id?: string,
+): void {
+  sendControl(
+    dc,
+    id ? { op: 'error', id, status, error } : { op: 'error', status, error },
+  );
 }
 
 type ChannelOp = {
+  id: string;
   onChunk?: (chunk: Buffer) => void;
   onEnd?: () => void;
+  onAck?: (offset: number) => void;
   cancel: () => Promise<void>;
 };
 
@@ -68,6 +99,7 @@ class DirectPeer {
   readonly channels = new Set<DataChannel>();
   private readonly ops = new Set<ChannelOp>();
   private idleTimer: ReturnType<typeof setTimeout> | undefined;
+  private disconnectTimer: ReturnType<typeof setTimeout> | undefined;
   private revokeTimer: ReturnType<typeof setTimeout> | undefined;
   private abortGather: (() => void) | undefined;
   private closed = false;
@@ -75,6 +107,7 @@ class DirectPeer {
   private closing: Promise<void> | undefined;
 
   constructor(
+    rtc: RtcModule,
     rtcConfig: RtcConfig,
     private readonly storage: Storage,
     private readonly transfers: Transfers,
@@ -82,10 +115,25 @@ class DirectPeer {
     private readonly verifySession: () => boolean,
     private readonly onClose: (peer: DirectPeer) => void,
   ) {
-    this.pc = new PeerConnection('storagi-' + crypto.randomUUID(), rtcConfig);
+    this.pc = new rtc.PeerConnection(
+      'storagi-' + crypto.randomUUID(),
+      rtcConfig,
+    );
     this.pc.onDataChannel((dc) => this.attachChannel(dc));
     this.pc.onStateChange((state) => {
-      if (state === 'failed' || state === 'closed') void this.close();
+      if (state === 'failed' || state === 'closed') {
+        void this.close();
+      } else if (state === 'disconnected') {
+        clearTimeout(this.disconnectTimer);
+        this.disconnectTimer = setTimeout(
+          () => void this.close(),
+          DISCONNECT_GRACE_MS,
+        );
+        this.disconnectTimer.unref();
+      } else if (state === 'connected') {
+        clearTimeout(this.disconnectTimer);
+        this.disconnectTimer = undefined;
+      }
     });
   }
 
@@ -142,19 +190,26 @@ class DirectPeer {
     this.idleTimer.unref();
   }
 
-  private revoke(dc: DataChannel): void {
+  private revoke(dc?: DataChannel): void {
     if (this.revoked) return;
     this.revoked = true;
     clearTimeout(this.idleTimer);
     this.idleTimer = undefined;
-    sendError(dc, 401, 'Authentication required');
+    if (dc) sendError(dc, 401, 'Authentication required');
+    for (const ch of this.channels)
+      if (ch !== dc) sendError(ch, 401, 'Authentication required');
     for (const op of [...this.ops]) void op.cancel();
     this.revokeTimer = setTimeout(() => void this.close(), 50);
     this.revokeTimer.unref();
   }
 
   private attachChannel(dc: DataChannel): void {
-    if (this.closed || this.revoked || dc.getLabel() !== 'storagi') {
+    if (
+      this.closed ||
+      this.revoked ||
+      dc.getLabel() !== 'storagi' ||
+      this.channels.size >= 1
+    ) {
       try {
         dc.close();
       } catch {}
@@ -180,7 +235,7 @@ class DirectPeer {
     dc.onClosed(cleanupChannel);
     dc.onError(() => cleanupChannel());
     dc.onMessage((raw) => {
-      if (this.closed || this.revoked) return;
+      if (this.closed || this.revoked || !this.channels.has(dc)) return;
       if (typeof raw !== 'string') {
         const chunk = Buffer.isBuffer(raw) ? raw : Buffer.from(raw);
         if (activeOp?.onChunk) activeOp.onChunk(chunk);
@@ -203,13 +258,29 @@ class DirectPeer {
         activeOp?.onEnd?.();
         return;
       }
+      if (frame.op === 'download-ack') {
+        if (
+          activeOp?.onAck &&
+          (frame.id === undefined || frame.id === activeOp.id) &&
+          typeof frame.offset === 'number' &&
+          Number.isSafeInteger(frame.offset) &&
+          frame.offset >= 0
+        )
+          activeOp.onAck(frame.offset);
+        return;
+      }
       if (frame.op === 'cancel') {
         if (activeOp) void activeOp.cancel();
         return;
       }
       if (frame.op === 'upload') {
         if (activeOp) {
-          sendError(dc, 409, 'Transfer already in progress');
+          sendError(
+            dc,
+            409,
+            'Transfer already in progress',
+            typeof frame.id === 'string' ? frame.id : undefined,
+          );
           return;
         }
         const op = this.startUpload(dc, frame.id, frame.offset, () => {
@@ -225,7 +296,12 @@ class DirectPeer {
       }
       if (frame.op === 'download') {
         if (activeOp) {
-          sendError(dc, 409, 'Transfer already in progress');
+          sendError(
+            dc,
+            409,
+            'Transfer already in progress',
+            typeof frame.id === 'string' ? frame.id : undefined,
+          );
           return;
         }
         const op = this.startDownload(
@@ -281,10 +357,24 @@ class DirectPeer {
     let ws: WriteStream | undefined;
     let rowSize = 0;
     let written = offset;
+    let lastAcked = offset;
+    let waitingDrain = false;
     let sinceHeadroom = HEADROOM_CHECK_INTERVAL;
     let sinceSession = 0;
     let writeError: Error | undefined;
     let finishing: Promise<void> | undefined;
+    let activityTimer: ReturnType<typeof setTimeout> | undefined;
+
+    const resetActivity = () => {
+      clearTimeout(activityTimer);
+      activityTimer = undefined;
+      if (finishing || this.closed || this.revoked) return;
+      activityTimer = setTimeout(
+        () => void finish('abort', 408, 'Upload timed out'),
+        OP_INACTIVITY_MS,
+      );
+      activityTimer.unref();
+    };
 
     const finish = (
       mode: 'done' | 'abort',
@@ -293,6 +383,8 @@ class DirectPeer {
     ): Promise<void> => {
       if (finishing) return finishing;
       ready = false;
+      clearTimeout(activityTimer);
+      activityTimer = undefined;
       lockAbort.abort();
       finishing = (async () => {
         try {
@@ -327,8 +419,8 @@ class DirectPeer {
           }
           if (errorStatus === 401) this.revoke(dc);
           else if (errorStatus)
-            sendError(dc, errorStatus, errorMessage ?? 'Upload failed');
-          else if (writeError) sendError(dc, 500, 'Upload write failed');
+            sendError(dc, errorStatus, errorMessage ?? 'Upload failed', id);
+          else if (writeError) sendError(dc, 500, 'Upload write failed', id);
           else if (mode === 'done')
             sendControl(dc, {
               op: 'upload-done',
@@ -344,10 +436,16 @@ class DirectPeer {
     };
 
     const op: ChannelOp = {
+      id,
       onChunk: (chunk) => {
         if (!ready || finishing || this.closed || this.revoked) return;
+        resetActivity();
         if (written + chunk.length > rowSize) {
           void finish('abort', 400, 'Upload exceeds declared length');
+          return;
+        }
+        if (ws!.writableLength + chunk.length > UPLOAD_BUFFER_CAP) {
+          void finish('abort', 429, 'Upload buffer full');
           return;
         }
         if (sinceHeadroom >= HEADROOM_CHECK_INTERVAL) {
@@ -372,11 +470,28 @@ class DirectPeer {
           }
           sinceSession = 0;
         }
-        ws!.write(chunk);
+        const ok = ws!.write(chunk);
         written += chunk.length;
         sinceHeadroom += chunk.length;
         sinceSession += chunk.length;
-        if (written === rowSize) void finish('done');
+        if (written === rowSize) {
+          void finish('done');
+          return;
+        }
+        if (!ok) {
+          if (!waitingDrain) {
+            waitingDrain = true;
+            ws!.once('drain', () => {
+              waitingDrain = false;
+              if (!ready || finishing || this.closed || this.revoked) return;
+              lastAcked = written;
+              sendControl(dc, { op: 'upload-ack', id, offset: lastAcked });
+            });
+          }
+        } else if (!waitingDrain && written - lastAcked >= ACK_INTERVAL) {
+          lastAcked = written;
+          sendControl(dc, { op: 'upload-ack', id, offset: lastAcked });
+        }
       },
       onEnd: () => {
         void finish('done');
@@ -393,8 +508,12 @@ class DirectPeer {
         await finish('abort', 409, 'Upload lock unavailable');
         return;
       }
+      if (finishing) {
+        await lock.unlock().catch(() => {});
+        return;
+      }
       locked = true;
-      if (finishing || this.closed || this.revoked || !dc.isOpen()) {
+      if (this.closed || this.revoked || !dc.isOpen()) {
         await finish('abort');
         return;
       }
@@ -422,6 +541,10 @@ class DirectPeer {
         await finish('abort', 404, 'Not found');
         return;
       }
+      if (finishing || this.closed || this.revoked || !dc.isOpen()) {
+        await finish('abort');
+        return;
+      }
       if (info.size !== offset) {
         await finish('abort', 409, 'Upload offset mismatch');
         return;
@@ -433,6 +556,7 @@ class DirectPeer {
         void finish('abort', 500, 'Upload write failed');
       });
       ready = true;
+      resetActivity();
       sendControl(dc, { op: 'upload-ready', id, offset });
     })();
 
@@ -464,9 +588,22 @@ class DirectPeer {
     const id = rawId;
     const offset = rawOffset ?? 0;
     let cancelled = false;
+    let acked = offset;
     let wake: (() => void) | undefined;
+    let activityTimer: ReturnType<typeof setTimeout> | undefined;
 
-    const waitDrain = () =>
+    const resetActivity = () => {
+      clearTimeout(activityTimer);
+      activityTimer = undefined;
+      if (cancelled || this.closed || this.revoked) return;
+      activityTimer = setTimeout(() => {
+        cancelled = true;
+        wake?.();
+      }, OP_INACTIVITY_MS);
+      activityTimer.unref();
+    };
+
+    const waitFlow = (pos: number) =>
       new Promise<void>((resolve) => {
         let done = false;
         const finish = () => {
@@ -486,7 +623,8 @@ class DirectPeer {
           this.closed ||
           this.revoked ||
           !dc.isOpen() ||
-          dc.bufferedAmount() < BUFFERED_HIGH_WATER
+          (dc.bufferedAmount() < BUFFERED_HIGH_WATER &&
+            pos - acked < FLOW_WINDOW)
         )
           finish();
       });
@@ -502,26 +640,26 @@ class DirectPeer {
           }
           const row = this.storage.get(id);
           if (!row) {
-            sendError(dc, 404, 'Not found');
+            sendError(dc, 404, 'Not found', id);
             return null;
           }
           if (this.storage.expired(row)) {
-            sendError(dc, 410, 'File expired');
+            sendError(dc, 410, 'File expired', id);
             return null;
           }
           if (row.uploadedAt === null) {
-            sendError(dc, 404, 'Not found');
+            sendError(dc, 404, 'Not found', id);
             return null;
           }
           if (offset > row.size) {
-            sendError(dc, 409, 'Invalid download offset');
+            sendError(dc, 409, 'Invalid download offset', id);
             return null;
           }
           let file;
           try {
             file = await open(path.join(this.storage.filesDir, id), 'r');
           } catch {
-            sendError(dc, 404, 'Not found');
+            sendError(dc, 404, 'Not found', id);
             return null;
           }
           const release = this.storage.pin(id);
@@ -535,6 +673,7 @@ class DirectPeer {
         if (!opened) return;
         const { file, release, size, etag } = opened;
         try {
+          resetActivity();
           sendControl(dc, { op: 'download-ready', id, size, etag });
           const buffer = Buffer.allocUnsafe(DOWNLOAD_CHUNK_SIZE);
           let pos = offset;
@@ -559,9 +698,10 @@ class DirectPeer {
               !this.closed &&
               !this.revoked &&
               dc.isOpen() &&
-              dc.bufferedAmount() >= BUFFERED_HIGH_WATER
+              (dc.bufferedAmount() >= BUFFERED_HIGH_WATER ||
+                pos - acked >= FLOW_WINDOW)
             )
-              await waitDrain();
+              await waitFlow(pos);
             if (cancelled || this.closed || this.revoked || !dc.isOpen())
               return;
             const toRead = Math.min(DOWNLOAD_CHUNK_SIZE, size - pos);
@@ -581,24 +721,39 @@ class DirectPeer {
             pos += bytesRead;
             sent += bytesRead;
             sinceSession += bytesRead;
+            resetActivity();
           }
           if (!cancelled && !this.closed && !this.revoked && dc.isOpen())
             sendControl(dc, { op: 'download-done', id, bytes: sent });
         } finally {
+          clearTimeout(activityTimer);
+          activityTimer = undefined;
           setWakeDrain(undefined);
           await file.close().catch(() => {});
           release();
         }
       } catch {
-        sendError(dc, 500, 'Download failed');
+        sendError(dc, 500, 'Download failed', id);
       } finally {
+        clearTimeout(activityTimer);
+        activityTimer = undefined;
         onDone();
       }
     })();
 
     return {
+      id,
+      onAck: (newOffset) => {
+        if (newOffset > acked) {
+          acked = newOffset;
+          resetActivity();
+          wake?.();
+        }
+      },
       cancel: async () => {
         cancelled = true;
+        clearTimeout(activityTimer);
+        activityTimer = undefined;
         wake?.();
         await run;
       },
@@ -609,8 +764,10 @@ class DirectPeer {
     if (this.closing) return this.closing;
     this.closed = true;
     clearTimeout(this.idleTimer);
+    clearTimeout(this.disconnectTimer);
     clearTimeout(this.revokeTimer);
     this.idleTimer = undefined;
+    this.disconnectTimer = undefined;
     this.revokeTimer = undefined;
     this.abortGather?.();
     this.closing = (async () => {
@@ -630,10 +787,6 @@ class DirectPeer {
   }
 }
 
-export function cleanupDirectRuntime(): void {
-  cleanupRtc();
-}
-
 export class DirectTransfers {
   private readonly rtcConfig: RtcConfig;
   private readonly peers = new Set<DirectPeer>();
@@ -644,16 +797,21 @@ export class DirectTransfers {
     private readonly storage: Storage,
     private readonly transfers: Transfers,
     private readonly locks: FileLocks,
-    private readonly maxPeers = MAX_PEERS,
   ) {
     this.rtcConfig = rtcConfigFor(origin);
   }
 
   async accept(sdp: string, verifySession: () => boolean): Promise<string> {
     if (this.closed) throw new HttpError(503, 'Direct connections unavailable');
-    if (this.peers.size >= this.maxPeers)
+    if (this.peers.size >= MAX_PEERS)
+      throw new HttpError(503, 'Too many direct connections');
+    const rtc = await loadRtc();
+    if (!rtc) throw new HttpError(503, 'Direct connections unavailable');
+    if (this.closed) throw new HttpError(503, 'Direct connections unavailable');
+    if (this.peers.size >= MAX_PEERS)
       throw new HttpError(503, 'Too many direct connections');
     const peer = new DirectPeer(
+      rtc,
       this.rtcConfig,
       this.storage,
       this.transfers,

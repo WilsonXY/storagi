@@ -9,6 +9,8 @@ const CHANNEL_OPEN_MS = 2500;
 const COOLDOWN_MS = 15_000;
 const PAUSE_ACK_MS = 2000;
 const UPLOAD_CHUNK = 65536;
+const ACK_INTERVAL = 512 * 1024;
+const FLOW_WINDOW = 2 * 1024 * 1024;
 const BUFFERED_LOW = 256 * 1024;
 const BUFFERED_HIGH = 1024 * 1024;
 
@@ -23,17 +25,12 @@ export class DirectError extends Error {
 }
 
 export class DirectTransportError extends Error {
-  readonly received: number;
   readonly etag: string;
   readonly size: number;
 
-  constructor(
-    message: string,
-    info: { received?: number; etag?: string; size?: number } = {},
-  ) {
+  constructor(message: string, info: { etag?: string; size?: number } = {}) {
     super(message);
     this.name = 'DirectTransportError';
-    this.received = info.received ?? 0;
     this.etag = info.etag ?? '';
     this.size = info.size ?? 0;
   }
@@ -61,13 +58,21 @@ function readBlob(blob: Blob): Promise<ArrayBuffer> {
   });
 }
 
-async function toBytes(data: unknown): Promise<Uint8Array> {
+function toBytes(data: unknown): Uint8Array {
   if (data instanceof Uint8Array) return data;
   if (data instanceof ArrayBuffer) return new Uint8Array(data);
   if (ArrayBuffer.isView(data))
     return new Uint8Array(data.buffer, data.byteOffset, data.byteLength);
-  if (data instanceof Blob) return new Uint8Array(await readBlob(data));
   return new Uint8Array(0);
+}
+
+function isLoopbackHost(hostname: string) {
+  return (
+    hostname === '127.0.0.1' ||
+    hostname === 'localhost' ||
+    hostname === '[::1]' ||
+    hostname === '::1'
+  );
 }
 
 export function createDirectClient(request: Request) {
@@ -95,11 +100,8 @@ export function createDirectClient(request: Request) {
     } catch {}
   }
 
-  async function openChannel(
-    myEpoch: number,
-    signal?: AbortSignal,
-  ): Promise<RTCDataChannel | null> {
-    if (!supported() || signal?.aborted) return null;
+  async function openChannel(myEpoch: number): Promise<RTCDataChannel | null> {
+    if (!supported()) return null;
     let peer: RTCPeerConnection | null = null;
     let channel: RTCDataChannel | null = null;
     const fail = (cool: boolean) => {
@@ -109,22 +111,23 @@ export function createDirectClient(request: Request) {
       try {
         peer?.close();
       } catch {}
-      if (cool && epoch === myEpoch && !signal?.aborted)
-        cooldownUntil = Date.now() + COOLDOWN_MS;
+      if (cool && epoch === myEpoch) cooldownUntil = Date.now() + COOLDOWN_MS;
       return null;
     };
     try {
+      const loopback =
+        typeof location !== 'undefined' && isLoopbackHost(location.hostname);
       peer = new RTCPeerConnection({
-        iceServers: [{ urls: STUN_SERVERS }],
+        iceServers: loopback ? [] : [{ urls: STUN_SERVERS }],
       });
       channel = peer.createDataChannel('storagi', { ordered: true });
       channel.binaryType = 'arraybuffer';
       channel.bufferedAmountLowThreshold = BUFFERED_LOW;
 
       const offer = await peer.createOffer();
-      if (epoch !== myEpoch || signal?.aborted) return fail(false);
+      if (epoch !== myEpoch) return fail(false);
       await peer.setLocalDescription(offer);
-      if (epoch !== myEpoch || signal?.aborted) return fail(false);
+      if (epoch !== myEpoch) return fail(false);
 
       if (peer.iceGatheringState !== 'complete') {
         await new Promise<void>((resolve) => {
@@ -134,7 +137,6 @@ export function createDirectClient(request: Request) {
             done = true;
             clearTimeout(timer);
             peer!.removeEventListener('icegatheringstatechange', onGather);
-            signal?.removeEventListener('abort', finish);
             resolve();
           };
           const onGather = () => {
@@ -142,20 +144,18 @@ export function createDirectClient(request: Request) {
           };
           const timer = setTimeout(finish, ICE_GATHER_MS);
           peer!.addEventListener('icegatheringstatechange', onGather);
-          signal?.addEventListener('abort', finish, { once: true });
         });
       }
-      if (epoch !== myEpoch || signal?.aborted) return fail(false);
+      if (epoch !== myEpoch) return fail(false);
       const localSdp = peer.localDescription?.sdp;
       if (!localSdp) return fail(true);
 
       const response = await request('/api/direct/offer', {
         method: 'POST',
         body: { sdp: localSdp },
-        signal,
         silentOffline: true,
       });
-      if (epoch !== myEpoch || signal?.aborted) return fail(false);
+      if (epoch !== myEpoch) return fail(false);
       const answer = (await response.json()) as { sdp?: string };
       if (!answer?.sdp) return fail(true);
 
@@ -169,7 +169,6 @@ export function createDirectClient(request: Request) {
           channel!.removeEventListener('close', onFail);
           channel!.removeEventListener('error', onFail);
           peer!.removeEventListener('connectionstatechange', onState);
-          signal?.removeEventListener('abort', onFail);
           resolve(ok);
         };
         const onOpen = () => finish(true);
@@ -186,14 +185,12 @@ export function createDirectClient(request: Request) {
         channel!.addEventListener('close', onFail);
         channel!.addEventListener('error', onFail);
         peer!.addEventListener('connectionstatechange', onState);
-        signal?.addEventListener('abort', onFail, { once: true });
         if (channel!.readyState === 'open') finish(true);
       });
 
       await peer.setRemoteDescription({ type: 'answer', sdp: answer.sdp });
       const ok = await opened;
-      if (!ok || epoch !== myEpoch || signal?.aborted)
-        return fail(!signal?.aborted);
+      if (!ok || epoch !== myEpoch) return fail(true);
 
       const activePeer = peer;
       const activeChannel = channel;
@@ -213,7 +210,7 @@ export function createDirectClient(request: Request) {
       dc = activeChannel;
       return activeChannel;
     } catch {
-      return fail(!signal?.aborted);
+      return fail(true);
     }
   }
 
@@ -223,12 +220,25 @@ export function createDirectClient(request: Request) {
     if (Date.now() < cooldownUntil) return null;
     if (!connecting) {
       const myEpoch = epoch;
-      const pending = openChannel(myEpoch, signal).finally(() => {
+      const pending = openChannel(myEpoch).finally(() => {
         if (connecting === pending) connecting = null;
       });
       connecting = pending;
     }
-    const ch = await connecting;
+    const ch = signal
+      ? await new Promise<RTCDataChannel | null>((resolve) => {
+          let settled = false;
+          const finish = (value: RTCDataChannel | null) => {
+            if (settled) return;
+            settled = true;
+            signal.removeEventListener('abort', onAbort);
+            resolve(value);
+          };
+          const onAbort = () => finish(null);
+          signal.addEventListener('abort', onAbort, { once: true });
+          void connecting!.then(finish);
+        })
+      : await connecting;
     if (signal?.aborted) return null;
     return ch && ch.readyState === 'open' ? ch : null;
   }
@@ -248,169 +258,228 @@ export function createDirectClient(request: Request) {
     },
   ): Promise<{ offset: number; completed: boolean }> {
     if (busy) throw new DirectTransportError('Direct channel busy');
-    const channel = await acquire(hooks.signal);
-    if (!channel)
-      throw new DirectTransportError('Direct connection unavailable');
     busy = true;
-    let ready = false;
-    let doneMsg: { offset: number; completed: boolean } | null = null;
-    let failure: Error | null = null;
-    let closed = false;
-    let wake: (() => void) | null = null;
-    const notify = () => {
-      const fn = wake;
-      wake = null;
-      fn?.();
-    };
-    const onMessage = (event: MessageEvent) => {
-      if (typeof event.data !== 'string') return;
-      let msg: Record<string, unknown>;
-      try {
-        msg = JSON.parse(event.data);
-      } catch {
-        return;
-      }
-      if (msg.op === 'upload-ready') {
-        ready = true;
-        notify();
-      } else if (msg.op === 'upload-done') {
-        doneMsg = {
-          offset: typeof msg.offset === 'number' ? msg.offset : offset,
-          completed: Boolean(msg.completed),
-        };
-        notify();
-      } else if (msg.op === 'error') {
-        failure = new DirectError(
-          typeof msg.status === 'number' ? msg.status : 500,
-          typeof msg.error === 'string' ? msg.error : 'Upload failed',
-        );
-        notify();
-      }
-    };
-    const onClose = () => {
-      closed = true;
-      notify();
-    };
-    const onDrain = () => notify();
-    const onSignal = () => notify();
-
-    channel.addEventListener('message', onMessage);
-    channel.addEventListener('close', onClose);
-    channel.addEventListener('error', onClose);
-    channel.addEventListener('bufferedamountlow', onDrain);
-    hooks.signal?.addEventListener('abort', onSignal);
-    hooks.pause?.addEventListener('abort', onSignal);
-
-    const waitEvent = (timeoutMs?: number) =>
-      new Promise<void>((resolve) => {
-        let settled = false;
-        let timer: ReturnType<typeof setTimeout> | undefined;
-        const finish = () => {
-          if (settled) return;
-          settled = true;
-          clearTimeout(timer);
-          if (wake === finish) wake = null;
-          resolve();
-        };
-        wake = finish;
-        if (timeoutMs !== undefined) timer = setTimeout(finish, timeoutMs);
-      });
-
-    const cancelNow = () => {
-      sendJson(channel, { op: 'cancel' });
-      closePeer();
-      throw abortError();
-    };
-
-    const pauseNow = async (pos: number) => {
-      sendJson(channel, { op: 'upload-pause' });
-      const deadline = Date.now() + PAUSE_ACK_MS;
-      while (!doneMsg && !failure && !closed && !hooks.signal?.aborted) {
-        const left = deadline - Date.now();
-        if (left <= 0) break;
-        await waitEvent(left);
-      }
-      if (hooks.signal?.aborted) cancelNow();
-      return { offset: doneMsg ? doneMsg.offset : pos, completed: false };
-    };
-
+    let channel: RTCDataChannel | null = null;
     try {
-      if (hooks.signal?.aborted) cancelNow();
-      sendJson(channel, { op: 'upload', id, offset });
-      while (!ready && !doneMsg && !failure && !closed) {
-        if (hooks.signal?.aborted) cancelNow();
-        if (hooks.pause?.aborted) return await pauseNow(offset);
-        await waitEvent();
-      }
-      if (hooks.signal?.aborted) cancelNow();
-      if (failure) throw failure;
-      if (doneMsg) return doneMsg;
-      if (closed || channel.readyState !== 'open')
-        throw new DirectTransportError('Direct channel closed');
-
-      let pos = offset;
-      while (pos < file.size) {
-        if (hooks.signal?.aborted) cancelNow();
-        if (hooks.pause?.aborted) return await pauseNow(pos);
-        if (failure) throw failure;
-        if (doneMsg) return doneMsg;
-        if (closed || channel.readyState !== 'open')
-          throw new DirectTransportError('Direct channel closed');
-
-        while (
-          channel.bufferedAmount >= BUFFERED_HIGH &&
-          !failure &&
-          !doneMsg &&
-          !closed &&
-          !hooks.signal?.aborted &&
-          !hooks.pause?.aborted &&
-          channel.readyState === 'open'
-        ) {
-          await waitEvent(50);
-        }
-        if (hooks.signal?.aborted) cancelNow();
-        if (hooks.pause?.aborted) return await pauseNow(pos);
-        if (failure) throw failure;
-        if (doneMsg) return doneMsg;
-        if (closed || channel.readyState !== 'open')
-          throw new DirectTransportError('Direct channel closed');
-
-        const buf = await readBlob(file.slice(pos, pos + UPLOAD_CHUNK));
-        if (hooks.signal?.aborted) cancelNow();
-        if (hooks.pause?.aborted) return await pauseNow(pos);
-        if (failure) throw failure;
-        if (doneMsg) return doneMsg;
-        if (closed || channel.readyState !== 'open')
-          throw new DirectTransportError('Direct channel closed');
-
+      channel = await acquire(hooks.signal);
+      if (!channel)
+        throw new DirectTransportError('Direct connection unavailable');
+      let ready = false;
+      let acked = offset;
+      let doneMsg: { offset: number; completed: boolean } | null = null;
+      let failure: Error | null = null;
+      let closed = false;
+      let wake: (() => void) | null = null;
+      const notify = () => {
+        const fn = wake;
+        wake = null;
+        fn?.();
+      };
+      const onMessage = (event: MessageEvent) => {
+        if (typeof event.data !== 'string') return;
+        let msg: Record<string, unknown>;
         try {
-          channel.send(buf);
+          msg = JSON.parse(event.data);
         } catch {
-          throw new DirectTransportError('Direct channel send failed');
+          return;
         }
-        pos += buf.byteLength;
-        hooks.onProgress(pos);
-      }
+        if (msg.op === 'upload-ready' && msg.id === id) {
+          ready = true;
+          notify();
+        } else if (
+          msg.op === 'upload-ack' &&
+          msg.id === id &&
+          typeof msg.offset === 'number'
+        ) {
+          if (msg.offset > acked) acked = msg.offset;
+          notify();
+        } else if (msg.op === 'upload-done' && msg.id === id) {
+          doneMsg = {
+            offset: typeof msg.offset === 'number' ? msg.offset : offset,
+            completed: Boolean(msg.completed),
+          };
+          notify();
+        } else if (
+          msg.op === 'error' &&
+          (msg.id === undefined || msg.id === id)
+        ) {
+          failure = new DirectError(
+            typeof msg.status === 'number' ? msg.status : 500,
+            typeof msg.error === 'string' ? msg.error : 'Upload failed',
+          );
+          notify();
+        }
+      };
+      const onClose = () => {
+        closed = true;
+        notify();
+      };
+      const onDrain = () => notify();
+      const onSignal = () => notify();
 
-      if (!doneMsg && !failure && !closed && channel.readyState === 'open')
-        sendJson(channel, { op: 'upload-end' });
+      channel.addEventListener('message', onMessage);
+      channel.addEventListener('close', onClose);
+      channel.addEventListener('error', onClose);
+      channel.addEventListener('bufferedamountlow', onDrain);
+      hooks.signal?.addEventListener('abort', onSignal);
+      hooks.pause?.addEventListener('abort', onSignal);
 
-      while (!doneMsg && !failure && !closed) {
+      const waitEvent = (timeoutMs?: number) =>
+        new Promise<void>((resolve) => {
+          let settled = false;
+          let timer: ReturnType<typeof setTimeout> | undefined;
+          const finish = () => {
+            if (settled) return;
+            settled = true;
+            clearTimeout(timer);
+            if (wake === finish) wake = null;
+            resolve();
+          };
+          wake = finish;
+          if (timeoutMs !== undefined) timer = setTimeout(finish, timeoutMs);
+        });
+
+      const abandon = () => {
+        sendJson(channel!, { op: 'cancel' });
+        closePeer();
+      };
+
+      const cancelNow = () => {
+        abandon();
+        throw abortError();
+      };
+
+      const pauseNow = async (pos: number) => {
+        sendJson(channel!, { op: 'upload-pause' });
+        const deadline = Date.now() + PAUSE_ACK_MS;
+        while (!doneMsg && !failure && !closed && !hooks.signal?.aborted) {
+          const left = deadline - Date.now();
+          if (left <= 0) break;
+          await waitEvent(left);
+        }
         if (hooks.signal?.aborted) cancelNow();
-        await waitEvent();
+        if (!doneMsg) {
+          abandon();
+          return { offset: pos, completed: false };
+        }
+        return { offset: doneMsg.offset, completed: false };
+      };
+
+      let clean = false;
+      try {
+        if (hooks.signal?.aborted) cancelNow();
+        sendJson(channel, { op: 'upload', id, offset });
+        while (!ready && !doneMsg && !failure && !closed) {
+          if (hooks.signal?.aborted) cancelNow();
+          if (hooks.pause?.aborted) {
+            const res = await pauseNow(offset);
+            clean = true;
+            return res;
+          }
+          await waitEvent();
+        }
+        if (hooks.signal?.aborted) cancelNow();
+        if (failure) throw failure;
+        if (doneMsg) {
+          clean = true;
+          return doneMsg;
+        }
+        if (closed || channel.readyState !== 'open')
+          throw new DirectTransportError('Direct channel closed');
+
+        let pos = offset;
+        while (pos < file.size) {
+          if (hooks.signal?.aborted) cancelNow();
+          if (hooks.pause?.aborted) {
+            const res = await pauseNow(pos);
+            clean = true;
+            return res;
+          }
+          if (failure) throw failure;
+          if (doneMsg) {
+            clean = true;
+            return doneMsg;
+          }
+          if (closed || channel.readyState !== 'open')
+            throw new DirectTransportError('Direct channel closed');
+
+          while (
+            (channel.bufferedAmount >= BUFFERED_HIGH ||
+              pos - acked >= FLOW_WINDOW) &&
+            !failure &&
+            !doneMsg &&
+            !closed &&
+            !hooks.signal?.aborted &&
+            !hooks.pause?.aborted &&
+            channel.readyState === 'open'
+          ) {
+            await waitEvent(50);
+          }
+          if (hooks.signal?.aborted) cancelNow();
+          if (hooks.pause?.aborted) {
+            const res = await pauseNow(pos);
+            clean = true;
+            return res;
+          }
+          if (failure) throw failure;
+          if (doneMsg) {
+            clean = true;
+            return doneMsg;
+          }
+          if (closed || channel.readyState !== 'open')
+            throw new DirectTransportError('Direct channel closed');
+
+          const buf = await readBlob(file.slice(pos, pos + UPLOAD_CHUNK));
+          if (hooks.signal?.aborted) cancelNow();
+          if (hooks.pause?.aborted) {
+            const res = await pauseNow(pos);
+            clean = true;
+            return res;
+          }
+          if (failure) throw failure;
+          if (doneMsg) {
+            clean = true;
+            return doneMsg;
+          }
+          if (closed || channel.readyState !== 'open')
+            throw new DirectTransportError('Direct channel closed');
+
+          try {
+            channel.send(buf);
+          } catch {
+            throw new DirectTransportError('Direct channel send failed');
+          }
+          pos += buf.byteLength;
+          hooks.onProgress(pos);
+        }
+
+        if (!doneMsg && !failure && !closed && channel.readyState === 'open')
+          sendJson(channel, { op: 'upload-end' });
+
+        while (!doneMsg && !failure && !closed) {
+          if (hooks.signal?.aborted) cancelNow();
+          await waitEvent();
+        }
+        if (hooks.signal?.aborted) cancelNow();
+        if (failure) throw failure;
+        if (doneMsg) {
+          clean = true;
+          return doneMsg;
+        }
+        throw new DirectTransportError(
+          'Direct channel closed before completion',
+        );
+      } finally {
+        if (!clean) abandon();
+        channel.removeEventListener('message', onMessage);
+        channel.removeEventListener('close', onClose);
+        channel.removeEventListener('error', onClose);
+        channel.removeEventListener('bufferedamountlow', onDrain);
+        hooks.signal?.removeEventListener('abort', onSignal);
+        hooks.pause?.removeEventListener('abort', onSignal);
       }
-      if (hooks.signal?.aborted) cancelNow();
-      if (failure) throw failure;
-      if (doneMsg) return doneMsg;
-      throw new DirectTransportError('Direct channel closed before completion');
     } finally {
       busy = false;
-      channel.removeEventListener('message', onMessage);
-      channel.removeEventListener('close', onClose);
-      channel.removeEventListener('error', onClose);
-      channel.removeEventListener('bufferedamountlow', onDrain);
-      hooks.signal?.removeEventListener('abort', onSignal);
-      hooks.pause?.removeEventListener('abort', onSignal);
     }
   }
 
@@ -423,23 +492,20 @@ export function createDirectClient(request: Request) {
       signal?: AbortSignal;
     },
   ): Promise<{ bytes: number; size: number; etag: string }> {
-    if (busy)
-      throw new DirectTransportError('Direct channel busy', {
-        received: offset,
-      });
-    const channel = await acquire(hooks.signal);
-    if (!channel)
-      throw new DirectTransportError('Direct connection unavailable', {
-        received: offset,
-      });
+    if (busy) throw new DirectTransportError('Direct channel busy');
     busy = true;
-    let received = offset;
-    let size = 0;
-    let etag = '';
-    let settled = false;
-    let chain = Promise.resolve();
-
     try {
+      const channel = await acquire(hooks.signal);
+      if (!channel)
+        throw new DirectTransportError('Direct connection unavailable');
+      let ready = false;
+      let received = offset;
+      let lastAcked = offset;
+      let size = 0;
+      let etag = '';
+      let settled = false;
+      let chain = Promise.resolve();
+
       return await new Promise<{ bytes: number; size: number; etag: string }>(
         (resolve, reject) => {
           const finish = (
@@ -452,23 +518,22 @@ export function createDirectClient(request: Request) {
             channel.removeEventListener('close', onClose);
             channel.removeEventListener('error', onClose);
             hooks.signal?.removeEventListener('abort', onAbort);
+            if (!ok) {
+              sendJson(channel, { op: 'cancel' });
+              closePeer();
+            }
             if (ok)
               resolve(value as { bytes: number; size: number; etag: string });
             else reject(value);
           };
 
-          const onAbort = () => {
-            sendJson(channel, { op: 'cancel' });
-            closePeer();
-            finish(false, abortError());
-          };
+          const onAbort = () => finish(false, abortError());
 
           const onClose = () => {
             void chain.then(() => {
               finish(
                 false,
                 new DirectTransportError('Direct channel closed', {
-                  received,
                   etag,
                   size,
                 }),
@@ -488,16 +553,16 @@ export function createDirectClient(request: Request) {
                 } catch {
                   return;
                 }
-                if (msg.op === 'download-ready') {
+                if (msg.op === 'download-ready' && msg.id === id) {
+                  ready = true;
                   size = typeof msg.size === 'number' ? msg.size : 0;
                   etag = typeof msg.etag === 'string' ? msg.etag : '';
                   hooks.onReady?.({ size, etag });
-                } else if (msg.op === 'download-done') {
-                  if (received < size) {
+                } else if (msg.op === 'download-done' && msg.id === id) {
+                  if (!ready || received !== size) {
                     finish(
                       false,
                       new DirectTransportError('Direct download truncated', {
-                        received,
                         etag,
                         size,
                       }),
@@ -505,7 +570,10 @@ export function createDirectClient(request: Request) {
                     return;
                   }
                   finish(true, { bytes: received - offset, size, etag });
-                } else if (msg.op === 'error') {
+                } else if (
+                  msg.op === 'error' &&
+                  (msg.id === undefined || msg.id === id)
+                ) {
                   finish(
                     false,
                     new DirectError(
@@ -519,13 +587,29 @@ export function createDirectClient(request: Request) {
                 return;
               }
               try {
-                const bytes = await toBytes(data);
+                const bytes = toBytes(data);
                 if (settled) return;
+                if (!ready || received + bytes.byteLength > size) {
+                  finish(
+                    false,
+                    new DirectTransportError(
+                      'Direct download exceeded expected size',
+                      { etag, size },
+                    ),
+                  );
+                  return;
+                }
                 await hooks.onChunk(bytes);
                 received += bytes.byteLength;
+                if (received - lastAcked >= ACK_INTERVAL) {
+                  lastAcked = received;
+                  sendJson(channel, {
+                    op: 'download-ack',
+                    id,
+                    offset: lastAcked,
+                  });
+                }
               } catch (error) {
-                sendJson(channel, { op: 'cancel' });
-                closePeer();
                 finish(
                   false,
                   error instanceof Error ? error : new Error(String(error)),

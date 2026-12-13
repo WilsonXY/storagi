@@ -2,15 +2,51 @@ import { afterEach, expect, test, vi } from 'vitest';
 import type { UploadOptions } from 'tus-js-client';
 import { createDashboard } from '../src/dashboard';
 
-const mocks = vi.hoisted(() => ({
-  uploads: [] as {
-    file: File;
-    options: UploadOptions;
-    start: ReturnType<typeof vi.fn>;
-    abort: ReturnType<typeof vi.fn>;
-    resumeFromPreviousUpload: ReturnType<typeof vi.fn>;
-  }[],
-}));
+const mocks = vi.hoisted(() => {
+  const stored = new Map<
+    string,
+    {
+      fingerprint: string;
+      uploadUrl: string;
+      size?: number;
+      creationTime: string;
+    }
+  >();
+  let seq = 0;
+  return {
+    uploads: [] as {
+      file: File;
+      options: UploadOptions;
+      start: ReturnType<typeof vi.fn>;
+      abort: ReturnType<typeof vi.fn>;
+      resumeFromPreviousUpload: ReturnType<typeof vi.fn>;
+    }[],
+    stored,
+    urlStorage: {
+      async findUploadsByFingerprint(fingerprint: string) {
+        return [...stored.entries()]
+          .filter(([, entry]) => entry.fingerprint === fingerprint)
+          .map(([urlStorageKey, entry]) => ({ ...entry, urlStorageKey }));
+      },
+      async addUpload(
+        fingerprint: string,
+        upload: { uploadUrl?: string; size?: number; creationTime: string },
+      ) {
+        const key = `tus::${fingerprint}::${++seq}`;
+        stored.set(key, {
+          fingerprint,
+          uploadUrl: upload.uploadUrl ?? '',
+          size: upload.size,
+          creationTime: upload.creationTime,
+        });
+        return key;
+      },
+      async removeUpload(key: string) {
+        stored.delete(key);
+      },
+    },
+  };
+});
 vi.mock('tus-js-client', () => ({
   Upload: class {
     start = vi.fn();
@@ -29,6 +65,11 @@ vi.mock('tus-js-client', () => ({
     }
   },
   canStoreURLs: true,
+  defaultOptions: {
+    fingerprint: async (file: File) =>
+      `fp:${file.name}:${file.size}:${file.lastModified}`,
+    urlStorage: mocks.urlStorage,
+  },
 }));
 const tick = async () => {
   await new Promise((resolve) => setTimeout(resolve, 0));
@@ -65,6 +106,7 @@ function select(...files: File[]) {
 }
 afterEach(() => {
   mocks.uploads.length = 0;
+  mocks.stored.clear();
   vi.unstubAllGlobals();
   document.body.innerHTML = '';
 });
@@ -770,4 +812,99 @@ test('direct upload pause preserves uploadUrl, resume checks HEAD offset, and ca
   )!;
   expect(delCall.headers['tus-resumable']).toBe('1.0.0');
   expect(delCall.headers['x-csrf-token']).toBe('test-csrf');
+});
+
+test('direct upload persists fingerprint for reload resume and falls back if upload-done returns incomplete', async () => {
+  const uploadId = '33333333-3333-4333-8333-333333333333';
+  let serverOffset = 0;
+  let sendIncomplete = false;
+  const calls: { url: string; method: string }[] = [];
+
+  stubDirectRTC((data, dc) => {
+    if (typeof data !== 'string') {
+      serverOffset += data.byteLength;
+      return;
+    }
+    const msg = JSON.parse(data);
+    if (msg.op === 'upload') {
+      queueMicrotask(() =>
+        dc.receive(
+          JSON.stringify({
+            op: 'upload-ready',
+            id: msg.id,
+            offset: msg.offset,
+          }),
+        ),
+      );
+    } else if (msg.op === 'upload-end') {
+      queueMicrotask(() =>
+        dc.receive(
+          JSON.stringify({
+            op: 'upload-done',
+            id: uploadId,
+            offset: sendIncomplete ? 4 : serverOffset,
+            completed: !sendIncomplete,
+          }),
+        ),
+      );
+    }
+  });
+
+  const fetcher = vi.fn(async (url: RequestInfo | URL, init?: RequestInit) => {
+    const u = String(url);
+    const method = (init?.method ?? 'GET').toUpperCase();
+    calls.push({ url: u, method });
+    if (u === '/api/session')
+      return Response.json({
+        authenticated: true,
+        csrfToken: 'test-csrf',
+        retentionDays: 30,
+      });
+    if (u === '/api/direct/offer') return Response.json({ sdp: 'v=0\r\n' });
+    if (u === '/api/uploads' && method === 'POST')
+      return new Response(null, {
+        status: 201,
+        headers: { Location: `/api/uploads/${uploadId}` },
+      });
+    if (u.endsWith(`/api/uploads/${uploadId}`) && method === 'HEAD')
+      return new Response(null, {
+        status: 200,
+        headers: { 'Upload-Offset': String(serverOffset) },
+      });
+    return Response.json({
+      retentionDays: 30,
+      files: [],
+      usedBytes: 0,
+      reservedBytes: 0,
+      budgetBytes: 200 * 1024 ** 3,
+    });
+  });
+
+  const file = new File(['hello-reload'], 'reload.bin', { lastModified: 999 });
+  sendIncomplete = true;
+  document.body.innerHTML = '<main id="app"></main>';
+  await createDashboard(document.querySelector('#app')!, { fetch: fetcher });
+  select(file);
+  await vi.waitFor(() => expect(mocks.uploads).toHaveLength(1));
+  expect(mocks.stored.size).toBe(1);
+
+  sendIncomplete = false;
+  serverOffset = 5;
+  calls.length = 0;
+  mocks.uploads.length = 0;
+  document.body.innerHTML = '<main id="app"></main>';
+  await createDashboard(document.querySelector('#app')!, { fetch: fetcher });
+  select(file);
+  await vi.waitFor(() =>
+    expect(document.body.textContent).toContain('On your shelf'),
+  );
+  expect(
+    calls.some((c) => c.method === 'POST' && c.url === '/api/uploads'),
+  ).toBe(false);
+  expect(
+    calls.some(
+      (c) => c.method === 'HEAD' && c.url.endsWith(`/api/uploads/${uploadId}`),
+    ),
+  ).toBe(true);
+  expect(mocks.stored.size).toBe(0);
 });

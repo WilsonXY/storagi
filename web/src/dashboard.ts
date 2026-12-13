@@ -774,7 +774,7 @@ export async function createDashboard(
       document.body.append(a);
       a.click();
       a.remove();
-      setTimeout(() => URL.revokeObjectURL(url), 1000);
+      setTimeout(() => URL.revokeObjectURL(url), 60_000);
       t.state = 'done';
       t.sent = t.size;
       transfers.render(t);
@@ -915,6 +915,12 @@ export async function createDashboard(
         }
       }
 
+      if (!completed && received > 0 && total > 0 && received >= total) {
+        if (received > total)
+          throw new Error('Download exceeded expected size.');
+        completed = true;
+      }
+
       if (!completed) {
         const downloadUrl = `/api/files/${encodeURIComponent(f.id)}/download`;
         if (received === 0 && f.size < RANGE_MIN_SIZE) {
@@ -985,112 +991,69 @@ export async function createDashboard(
               controller.signal.addEventListener('abort', onCancel, {
                 once: true,
               });
-              const totalChunks = Math.ceil((total - nextOffset) / RANGE_CHUNK);
-              const concurrency =
-                etag && !etag.startsWith('W/')
-                  ? Math.min(RANGE_CONCURRENCY, totalChunks)
-                  : 1;
-              let nextIdx = 0;
-              let writeIdx = 0;
-              let firstError: unknown;
-              const pending = new Map<number, Uint8Array>();
-              const waiters = new Set<() => void>();
-              const wakeAll = () => {
-                for (const fn of waiters) fn();
-                waiters.clear();
-              };
-              const waitWindow = () =>
-                new Promise<void>((resolve) => {
-                  waiters.add(resolve);
-                });
-              let draining: Promise<void> | null = null;
-              const drain = async () => {
-                while (draining) await draining;
-                if (!pending.has(writeIdx) || firstError) return;
-                const run = (async () => {
-                  while (pending.has(writeIdx) && !firstError) {
-                    const chunk = pending.get(writeIdx)!;
-                    pending.delete(writeIdx);
-                    writeIdx++;
-                    wakeAll();
-                    await writer.write(chunk);
-                    received += chunk.byteLength;
+              const batchSize =
+                etag && !etag.startsWith('W/') ? RANGE_CONCURRENCY : 1;
+              try {
+                for (
+                  let cursor = nextOffset;
+                  cursor < total;
+                  cursor += batchSize * RANGE_CHUNK
+                ) {
+                  if (rangeAbort.signal.aborted)
+                    throw new DOMException('Cancelled', 'AbortError');
+                  const ranges: [number, number][] = [];
+                  for (let i = 0; i < batchSize; i++) {
+                    const chunkStart = cursor + i * RANGE_CHUNK;
+                    if (chunkStart >= total) break;
+                    ranges.push([
+                      chunkStart,
+                      Math.min(total - 1, chunkStart + RANGE_CHUNK - 1),
+                    ]);
+                  }
+                  const buffers = await Promise.all(
+                    ranges.map(async ([chunkStart, chunkEnd]) => {
+                      const expectedLen = chunkEnd - chunkStart + 1;
+                      const res = await request(downloadUrl, {
+                        headers: {
+                          Range: `bytes=${chunkStart}-${chunkEnd}`,
+                          ...(etag ? { 'If-Range': etag } : {}),
+                        },
+                        signal: rangeAbort.signal,
+                        gone: GONE,
+                      });
+                      if (res.status !== 206) {
+                        rangeAbort.abort();
+                        throw new Error(
+                          'This copy changed during download. Please retry.',
+                        );
+                      }
+                      if (
+                        res.headers.get('Content-Range') !==
+                        `bytes ${chunkStart}-${chunkEnd}/${total}`
+                      ) {
+                        rangeAbort.abort();
+                        throw new Error(
+                          'The host returned an unexpected download range.',
+                        );
+                      }
+                      const buf = new Uint8Array(await res.arrayBuffer());
+                      if (buf.byteLength !== expectedLen) {
+                        rangeAbort.abort();
+                        throw new Error('Download range was truncated.');
+                      }
+                      return buf;
+                    }),
+                  );
+                  for (const buf of buffers) {
+                    if (controller.signal.aborted)
+                      throw new DOMException('Cancelled', 'AbortError');
+                    await writer.write(buf);
+                    received += buf.byteLength;
                     transfer.sent = received;
                     transfer.metrics.progress(transfer.sent, transfer.size);
                     transfers.render(transfer);
                   }
-                })();
-                draining = run
-                  .catch(() => {})
-                  .finally(() => {
-                    draining = null;
-                  });
-                await run;
-              };
-              const worker = async () => {
-                while (!firstError && !rangeAbort.signal.aborted) {
-                  while (
-                    !firstError &&
-                    !rangeAbort.signal.aborted &&
-                    nextIdx < totalChunks &&
-                    nextIdx - writeIdx >= concurrency
-                  ) {
-                    await waitWindow();
-                  }
-                  if (
-                    firstError ||
-                    rangeAbort.signal.aborted ||
-                    nextIdx >= totalChunks
-                  )
-                    break;
-                  const idx = nextIdx++;
-                  const chunkStart = nextOffset + idx * RANGE_CHUNK;
-                  const chunkEnd = Math.min(
-                    total - 1,
-                    chunkStart + RANGE_CHUNK - 1,
-                  );
-                  const expectedLen = chunkEnd - chunkStart + 1;
-                  try {
-                    const res = await request(downloadUrl, {
-                      headers: {
-                        Range: `bytes=${chunkStart}-${chunkEnd}`,
-                        ...(etag ? { 'If-Range': etag } : {}),
-                      },
-                      signal: rangeAbort.signal,
-                      gone: GONE,
-                    });
-                    if (res.status !== 206)
-                      throw new Error(
-                        'This copy changed during download. Please retry.',
-                      );
-                    if (
-                      res.headers.get('Content-Range') !==
-                      `bytes ${chunkStart}-${chunkEnd}/${total}`
-                    )
-                      throw new Error(
-                        'The host returned an unexpected download range.',
-                      );
-                    const buf = new Uint8Array(await res.arrayBuffer());
-                    if (buf.byteLength !== expectedLen)
-                      throw new Error('Download range was truncated.');
-                    pending.set(idx, buf);
-                    await drain();
-                  } catch (error) {
-                    if (!firstError) {
-                      firstError = error;
-                      rangeAbort.abort();
-                      wakeAll();
-                    }
-                    break;
-                  }
                 }
-              };
-              try {
-                await Promise.all(
-                  Array.from({ length: concurrency }, () => worker()),
-                );
-                if (draining) await draining;
-                if (firstError) throw firstError;
               } finally {
                 controller.signal.removeEventListener('abort', onCancel);
               }

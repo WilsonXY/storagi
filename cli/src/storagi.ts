@@ -402,10 +402,21 @@ async function pull(
     target = path.join(target, safeName(name));
   let stream;
   try {
-    stream = createWriteStream(target, { flags: values.force ? 'w' : 'wx' });
-    await new Promise((resolve, reject) =>
-      stream!.once('open', resolve).once('error', reject),
-    );
+    stream = createWriteStream(target, {
+      flags: values.force ? 'w' : 'wx',
+      highWaterMark: 512 * 1024,
+    });
+    await new Promise<void>((resolve, reject) => {
+      const onOpen = () => {
+        stream!.off('error', onError);
+        resolve();
+      };
+      const onError = (err: Error) => {
+        stream!.off('open', onOpen);
+        reject(err);
+      };
+      stream!.once('open', onOpen).once('error', onError);
+    });
   } catch (error) {
     await response.body?.cancel();
     if ((error as NodeJS.ErrnoException).code === 'EEXIST')
@@ -445,100 +456,59 @@ async function pull(
       if (firstWritten !== end + 1) throw new Error('First range truncated');
       const nextOffset = end + 1;
       if (nextOffset < total) {
-        const totalChunks = Math.ceil((total - nextOffset) / RANGE_CHUNK);
-        const concurrency =
-          total >= RANGE_MIN_SIZE && strongEtag
-            ? Math.min(RANGE_WORKERS, totalChunks)
-            : 1;
+        const batchSize =
+          total >= RANGE_MIN_SIZE && strongEtag ? RANGE_WORKERS : 1;
         const abort = new AbortController();
-        let nextIdx = 0;
-        let writeIdx = 0;
-        let firstError: unknown;
-        const pending = new Map<number, Uint8Array>();
-        const waiters = new Set<() => void>();
-        const wakeAll = () => {
-          for (const fn of waiters) fn();
-          waiters.clear();
-        };
-        const waitWindow = () =>
-          new Promise<void>((resolve) => {
-            waiters.add(resolve);
-          });
-        let draining: Promise<void> | null = null;
-        const drain = async () => {
-          while (draining) await draining;
-          if (!pending.has(writeIdx) || firstError) return;
-          const run = (async () => {
-            while (pending.has(writeIdx) && !firstError) {
-              const chunk = pending.get(writeIdx)!;
-              pending.delete(writeIdx);
-              writeIdx++;
-              wakeAll();
-              await writeChunk(chunk);
-            }
-          })();
-          draining = run
-            .catch(() => {})
-            .finally(() => {
-              draining = null;
-            });
-          await run;
-        };
-        const worker = async () => {
-          while (!firstError && !abort.signal.aborted) {
-            while (
-              !firstError &&
-              !abort.signal.aborted &&
-              nextIdx < totalChunks &&
-              nextIdx - writeIdx >= concurrency
-            ) {
-              await waitWindow();
-            }
-            if (firstError || abort.signal.aborted || nextIdx >= totalChunks)
-              break;
-            const idx = nextIdx++;
-            const chunkStart = nextOffset + idx * RANGE_CHUNK;
-            const chunkEnd = Math.min(total - 1, chunkStart + RANGE_CHUNK - 1);
-            const expectedLen = chunkEnd - chunkStart + 1;
-            try {
-              const res = await call(downloadUrl, {
-                token,
-                signal: abort.signal,
-                headers: {
-                  range: `bytes=${chunkStart}-${chunkEnd}`,
-                  ...(strongEtag ? { 'if-range': etag } : {}),
-                },
-                ok: [200, 206],
-              });
-              if (res.status !== 206) {
-                await res.body?.cancel();
-                throw new Error('File changed during download');
-              }
-              if (
-                res.headers.get('content-range') !==
-                `bytes ${chunkStart}-${chunkEnd}/${total}`
-              ) {
-                await res.body?.cancel();
-                throw new Error('Unexpected Content-Range header');
-              }
-              const buf = new Uint8Array(await res.arrayBuffer());
-              if (buf.byteLength !== expectedLen)
-                throw new Error('Range response truncated');
-              pending.set(idx, buf);
-              await drain();
-            } catch (error) {
-              if (!firstError) {
-                firstError = error;
-                abort.abort();
-                wakeAll();
-              }
-              break;
-            }
+        for (
+          let cursor = nextOffset;
+          cursor < total;
+          cursor += batchSize * RANGE_CHUNK
+        ) {
+          const ranges: [number, number][] = [];
+          for (let i = 0; i < batchSize; i++) {
+            const chunkStart = cursor + i * RANGE_CHUNK;
+            if (chunkStart >= total) break;
+            ranges.push([
+              chunkStart,
+              Math.min(total - 1, chunkStart + RANGE_CHUNK - 1),
+            ]);
           }
-        };
-        await Promise.all(Array.from({ length: concurrency }, () => worker()));
-        if (draining) await draining;
-        if (firstError) throw firstError;
+          const buffers = await Promise.all(
+            ranges.map(async ([chunkStart, chunkEnd]) => {
+              const expectedLen = chunkEnd - chunkStart + 1;
+              try {
+                const res = await call(downloadUrl, {
+                  token,
+                  signal: abort.signal,
+                  headers: {
+                    range: `bytes=${chunkStart}-${chunkEnd}`,
+                    ...(strongEtag ? { 'if-range': etag } : {}),
+                  },
+                  ok: [200, 206],
+                });
+                if (res.status !== 206) {
+                  await res.body?.cancel();
+                  throw new Error('File changed during download');
+                }
+                if (
+                  res.headers.get('content-range') !==
+                  `bytes ${chunkStart}-${chunkEnd}/${total}`
+                ) {
+                  await res.body?.cancel();
+                  throw new Error('Unexpected Content-Range header');
+                }
+                const buf = new Uint8Array(await res.arrayBuffer());
+                if (buf.byteLength !== expectedLen)
+                  throw new Error('Range response truncated');
+                return buf;
+              } catch (error) {
+                abort.abort();
+                throw error;
+              }
+            }),
+          );
+          for (const buf of buffers) await writeChunk(buf);
+        }
       }
       stream.end();
       await finished(stream);

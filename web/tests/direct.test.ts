@@ -166,7 +166,7 @@ test('returns unavailable without network calls when RTCPeerConnection is missin
   expect(request).not.toHaveBeenCalled();
 });
 
-test('connects via POST /api/direct/offer with STUN, reuses open channel, and closes on destroy', async () => {
+test('connects via POST /api/direct/offer with STUN off-loopback and without STUN on loopback, reuses open channel, and closes on destroy', async () => {
   installFakeRTC();
   const request = vi.fn<Request>(async () =>
     Response.json({ sdp: 'v=0\r\no=server 1 1 IN IP4 127.0.0.1\r\n' }),
@@ -183,11 +183,7 @@ test('connects via POST /api/direct/offer with STUN, reuses open channel, and cl
   );
   expect(FakePeerConnection.instances).toHaveLength(1);
   const pc = FakePeerConnection.instances[0];
-  expect(pc.config?.iceServers).toEqual([
-    {
-      urls: ['stun:stun.l.google.com:19302', 'stun:stun.cloudflare.com:3478'],
-    },
-  ]);
+  expect(pc.config?.iceServers).toEqual([]);
   expect(pc.channel?.label).toBe('storagi');
   expect(pc.channel?.options).toEqual({ ordered: true });
   expect(pc.channel?.binaryType).toBe('arraybuffer');
@@ -199,6 +195,16 @@ test('connects via POST /api/direct/offer with STUN, reuses open channel, and cl
   direct.destroy();
   expect(pc.closed).toBe(true);
   expect(pc.channel?.closed).toBe(true);
+
+  vi.stubGlobal('location', { hostname: 'storagi.example.ts.net' });
+  const prod = createDirectClient(request);
+  expect(await prod.connect()).toBe(true);
+  expect(FakePeerConnection.instances[1].config?.iceServers).toEqual([
+    {
+      urls: ['stun:stun.l.google.com:19302', 'stun:stun.cloudflare.com:3478'],
+    },
+  ]);
+  prod.destroy();
 });
 
 test('caches a 15 second cooldown after connection timeout and retries after cooldown', async () => {
@@ -368,10 +374,13 @@ test('upload supports pause, cancel, server status errors, and channel drops', a
     status: 507,
   });
 
-  dc.send = (data) => {
-    origSend(data);
+  expect(await direct.connect()).toBe(true);
+  const dc2 = FakePeerConnection.instances[1].channel!;
+  const origSend2 = dc2.send.bind(dc2);
+  dc2.send = (data) => {
+    origSend2(data);
     if (typeof data === 'string' && JSON.parse(data).op === 'upload') {
-      queueMicrotask(() => dc.close());
+      queueMicrotask(() => dc2.close());
     }
   };
   await expect(
@@ -463,7 +472,6 @@ test('download preserves strict frame order with async onChunk and reports recei
     }),
   ).rejects.toMatchObject({
     name: 'DirectTransportError',
-    received: 4,
     etag: '"etag-mid"',
     size: 10,
   });
@@ -496,22 +504,26 @@ test('download propagates server errors and abort sends cancel', async () => {
     }),
   ).rejects.toBeInstanceOf(DirectError);
 
+  const direct2 = createDirectClient(request);
+  expect(await direct2.connect()).toBe(true);
+  const dc2 = FakePeerConnection.instances[1].channel!;
+  const origSend2 = dc2.send.bind(dc2);
   const ac = new AbortController();
-  dc.sent = [];
-  dc.send = (data) => {
-    origSend(data);
+  dc2.sent = [];
+  dc2.send = (data) => {
+    origSend2(data);
     if (typeof data === 'string' && JSON.parse(data).op === 'download') {
       queueMicrotask(() => ac.abort());
     }
   };
   await expect(
-    direct.download('22222222-2222-4222-8222-222222222222', 0, {
+    direct2.download('22222222-2222-4222-8222-222222222222', 0, {
       signal: ac.signal,
       onChunk: vi.fn(),
     }),
   ).rejects.toMatchObject({ name: 'AbortError' });
   expect(
-    dc.sent.some(
+    dc2.sent.some(
       (entry) => typeof entry === 'string' && JSON.parse(entry).op === 'cancel',
     ),
   ).toBe(true);
@@ -534,4 +546,132 @@ test('a 503 direct offer response falls back without marking the dashboard offli
   expect(await direct.connect()).toBe(false);
   expect(onOffline).not.toHaveBeenCalled();
   expect(onLocked).not.toHaveBeenCalled();
+});
+
+test('busy flag claims the channel before acquire resolves so concurrent ops cannot collide', async () => {
+  installFakeRTC();
+  let resolveOffer!: (res: Response) => void;
+  const request = vi.fn<Request>(
+    () =>
+      new Promise<Response>((resolve) => {
+        resolveOffer = resolve;
+      }),
+  );
+  const direct = createDirectClient(request);
+  const first = direct.download('11111111-1111-4111-8111-111111111111', 0, {
+    onChunk: vi.fn(),
+  });
+  const second = direct.download('22222222-2222-4222-8222-222222222222', 0, {
+    onChunk: vi.fn(),
+  });
+  await expect(second).rejects.toMatchObject({
+    name: 'DirectTransportError',
+    message: 'Direct channel busy',
+  });
+  resolveOffer(Response.json({ sdp: 'v=0\r\no=server\r\n' }));
+  await new Promise((r) => setTimeout(r, 10));
+  const dc = FakePeerConnection.instances[0].channel!;
+  dc.receive(
+    JSON.stringify({
+      op: 'download-ready',
+      id: '11111111-1111-4111-8111-111111111111',
+      size: 0,
+      etag: '"11111111-1111-4111-8111-111111111111"',
+    }),
+  );
+  dc.receive(
+    JSON.stringify({
+      op: 'download-done',
+      id: '11111111-1111-4111-8111-111111111111',
+      bytes: 0,
+    }),
+  );
+  await expect(first).resolves.toMatchObject({ bytes: 0, size: 0 });
+});
+
+test('upload respects upload-ack window, ignores mismatched ids, and closes peer on DirectError', async () => {
+  installFakeRTC();
+  const request = vi.fn<Request>(async () =>
+    Response.json({ sdp: 'v=0\r\no=server\r\n' }),
+  );
+  const direct = createDirectClient(request);
+  expect(await direct.connect()).toBe(true);
+  const pc = FakePeerConnection.instances[0];
+  const dc = pc.channel!;
+  const origSend = dc.send.bind(dc);
+  const id = '33333333-3333-4333-8333-333333333333';
+  let binarySent = 0;
+  dc.send = (data) => {
+    origSend(data);
+    if (typeof data === 'string') {
+      const msg = JSON.parse(data);
+      if (msg.op === 'upload') {
+        queueMicrotask(() => {
+          dc.receive(
+            JSON.stringify({
+              op: 'upload-done',
+              id: '99999999-9999-4999-8999-999999999999',
+              offset: 0,
+              completed: true,
+            }),
+          );
+          dc.receive(JSON.stringify({ op: 'upload-ready', id, offset: 0 }));
+        });
+      }
+    } else if (data instanceof ArrayBuffer) {
+      binarySent += data.byteLength;
+    }
+  };
+  const big = new File(
+    [new Uint8Array(2 * 1024 * 1024 + 128 * 1024)],
+    'big.bin',
+  );
+  const run = direct.upload(big, id, 0, { onProgress: vi.fn() });
+  await new Promise((r) => setTimeout(r, 30));
+  expect(binarySent).toBe(2 * 1024 * 1024);
+  dc.receive(
+    JSON.stringify({ op: 'error', id, status: 507, error: 'Disk full' }),
+  );
+  await expect(run).rejects.toBeInstanceOf(DirectError);
+  expect(pc.closed).toBe(true);
+});
+
+test('download sends download-ack every 512 KiB and rejects server over-delivery', async () => {
+  installFakeRTC();
+  const request = vi.fn<Request>(async () =>
+    Response.json({ sdp: 'v=0\r\no=server\r\n' }),
+  );
+  const direct = createDirectClient(request);
+  expect(await direct.connect()).toBe(true);
+  const pc = FakePeerConnection.instances[0];
+  const dc = pc.channel!;
+  const origSend = dc.send.bind(dc);
+  const id = '44444444-4444-4444-8444-444444444444';
+  const acks: number[] = [];
+  dc.send = (data) => {
+    origSend(data);
+    if (typeof data === 'string') {
+      const msg = JSON.parse(data);
+      if (msg.op === 'download-ack') acks.push(msg.offset);
+      if (msg.op === 'download') {
+        queueMicrotask(() => {
+          dc.receive(
+            JSON.stringify({
+              op: 'download-ready',
+              id,
+              size: 512 * 1024,
+              etag: `"${id}"`,
+            }),
+          );
+          dc.receive(new Uint8Array(512 * 1024).buffer);
+          dc.receive(new Uint8Array(16).buffer);
+        });
+      }
+    }
+  };
+  await expect(
+    direct.download(id, 0, { onChunk: vi.fn() }),
+  ).rejects.toBeInstanceOf(DirectTransportError);
+  expect(acks).toEqual([512 * 1024]);
+  expect(pc.closed).toBe(true);
 });
