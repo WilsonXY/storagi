@@ -45,8 +45,11 @@ async function loadRtc(): Promise<RtcModule | null> {
   return rtcLoading;
 }
 
+const closingChannels = new Set<DataChannel>();
+
 export function cleanupDirectRuntime(): void {
   rtcModule?.cleanup();
+  closingChannels.clear();
 }
 
 function rtcConfigFor(origin: string): RtcConfig {
@@ -204,10 +207,30 @@ class DirectPeer {
   }
 
   private attachChannel(dc: DataChannel): void {
+    let channelClosed = false;
+    let onChannelClosed: (() => void) | undefined;
+    closingChannels.add(dc);
+    try {
+      dc.onClosed(() => {
+        channelClosed = true;
+        closingChannels.delete(dc);
+        onChannelClosed?.();
+      });
+    } catch {
+      try {
+        dc.close();
+      } catch {}
+      return;
+    }
+    let label = '';
+    try {
+      label = dc.getLabel();
+    } catch {}
     if (
+      channelClosed ||
       this.closed ||
       this.revoked ||
-      dc.getLabel() !== 'storagi' ||
+      label !== 'storagi' ||
       this.channels.size >= 1
     ) {
       try {
@@ -215,11 +238,8 @@ class DirectPeer {
       } catch {}
       return;
     }
-    this.channels.add(dc);
-    dc.setBufferedAmountLowThreshold(BUFFERED_LOW_THRESHOLD);
     let activeOp: ChannelOp | undefined;
     let wakeDrain: (() => void) | undefined;
-    dc.onBufferedAmountLow(() => wakeDrain?.());
     const clearOp = (op: ChannelOp) => {
       if (activeOp === op) activeOp = undefined;
       this.ops.delete(op);
@@ -232,99 +252,109 @@ class DirectPeer {
       if (op) void op.cancel();
       this.channels.delete(dc);
     };
-    dc.onClosed(cleanupChannel);
-    dc.onError(() => cleanupChannel());
-    dc.onMessage((raw) => {
-      if (this.closed || this.revoked || !this.channels.has(dc)) return;
-      if (typeof raw !== 'string') {
-        const chunk = Buffer.isBuffer(raw) ? raw : Buffer.from(raw);
-        if (activeOp?.onChunk) activeOp.onChunk(chunk);
-        else sendError(dc, 400, 'No active upload');
-        return;
-      }
-      let msg: unknown;
-      try {
-        msg = JSON.parse(raw);
-      } catch {
-        sendError(dc, 400, 'Invalid control JSON');
-        return;
-      }
-      if (!msg || typeof msg !== 'object' || Array.isArray(msg)) {
-        sendError(dc, 400, 'Control message must be an object');
-        return;
-      }
-      const frame = msg as Record<string, unknown>;
-      if (frame.op === 'upload-end' || frame.op === 'upload-pause') {
-        activeOp?.onEnd?.();
-        return;
-      }
-      if (frame.op === 'download-ack') {
-        if (
-          activeOp?.onAck &&
-          (frame.id === undefined || frame.id === activeOp.id) &&
-          typeof frame.offset === 'number' &&
-          Number.isSafeInteger(frame.offset) &&
-          frame.offset >= 0
-        )
-          activeOp.onAck(frame.offset);
-        return;
-      }
-      if (frame.op === 'cancel') {
-        if (activeOp) void activeOp.cancel();
-        return;
-      }
-      if (frame.op === 'upload') {
-        if (activeOp) {
-          sendError(
-            dc,
-            409,
-            'Transfer already in progress',
-            typeof frame.id === 'string' ? frame.id : undefined,
-          );
+    onChannelClosed = cleanupChannel;
+    this.channels.add(dc);
+    try {
+      dc.setBufferedAmountLowThreshold(BUFFERED_LOW_THRESHOLD);
+      dc.onBufferedAmountLow(() => wakeDrain?.());
+      dc.onError(() => cleanupChannel());
+      dc.onMessage((raw) => {
+        if (this.closed || this.revoked || !this.channels.has(dc)) return;
+        if (typeof raw !== 'string') {
+          const chunk = Buffer.isBuffer(raw) ? raw : Buffer.from(raw);
+          if (activeOp?.onChunk) activeOp.onChunk(chunk);
+          else sendError(dc, 400, 'No active upload');
           return;
         }
-        const op = this.startUpload(dc, frame.id, frame.offset, () => {
-          if (op) clearOp(op);
-        });
-        if (op) {
-          activeOp = op;
-          this.ops.add(op);
-          clearTimeout(this.idleTimer);
-          this.idleTimer = undefined;
-        }
-        return;
-      }
-      if (frame.op === 'download') {
-        if (activeOp) {
-          sendError(
-            dc,
-            409,
-            'Transfer already in progress',
-            typeof frame.id === 'string' ? frame.id : undefined,
-          );
+        let msg: unknown;
+        try {
+          msg = JSON.parse(raw);
+        } catch {
+          sendError(dc, 400, 'Invalid control JSON');
           return;
         }
-        const op = this.startDownload(
-          dc,
-          frame.id,
-          frame.offset,
-          (fn) => {
-            wakeDrain = fn;
-          },
-          () => {
+        if (!msg || typeof msg !== 'object' || Array.isArray(msg)) {
+          sendError(dc, 400, 'Control message must be an object');
+          return;
+        }
+        const frame = msg as Record<string, unknown>;
+        if (frame.op === 'upload-end' || frame.op === 'upload-pause') {
+          activeOp?.onEnd?.();
+          return;
+        }
+        if (frame.op === 'download-ack') {
+          if (
+            activeOp?.onAck &&
+            (frame.id === undefined || frame.id === activeOp.id) &&
+            typeof frame.offset === 'number' &&
+            Number.isSafeInteger(frame.offset) &&
+            frame.offset >= 0
+          )
+            activeOp.onAck(frame.offset);
+          return;
+        }
+        if (frame.op === 'cancel') {
+          if (activeOp) void activeOp.cancel();
+          return;
+        }
+        if (frame.op === 'upload') {
+          if (activeOp) {
+            sendError(
+              dc,
+              409,
+              'Transfer already in progress',
+              typeof frame.id === 'string' ? frame.id : undefined,
+            );
+            return;
+          }
+          const op = this.startUpload(dc, frame.id, frame.offset, () => {
             if (op) clearOp(op);
-          },
-        );
-        if (op) {
-          activeOp = op;
-          this.ops.add(op);
-          clearTimeout(this.idleTimer);
-          this.idleTimer = undefined;
+          });
+          if (op) {
+            activeOp = op;
+            this.ops.add(op);
+            clearTimeout(this.idleTimer);
+            this.idleTimer = undefined;
+          }
+          return;
         }
-        return;
-      }
-      sendError(dc, 400, 'Unsupported operation');
-    });
+        if (frame.op === 'download') {
+          if (activeOp) {
+            sendError(
+              dc,
+              409,
+              'Transfer already in progress',
+              typeof frame.id === 'string' ? frame.id : undefined,
+            );
+            return;
+          }
+          const op = this.startDownload(
+            dc,
+            frame.id,
+            frame.offset,
+            (fn) => {
+              wakeDrain = fn;
+            },
+            () => {
+              if (op) clearOp(op);
+            },
+          );
+          if (op) {
+            activeOp = op;
+            this.ops.add(op);
+            clearTimeout(this.idleTimer);
+            this.idleTimer = undefined;
+          }
+          return;
+        }
+        sendError(dc, 400, 'Unsupported operation');
+      });
+    } catch {
+      cleanupChannel();
+      try {
+        dc.close();
+      } catch {}
+    }
   }
 
   private startUpload(
