@@ -569,7 +569,17 @@ test('busy flag claims the channel before acquire resolves so concurrent ops can
     message: 'Direct channel busy',
   });
   resolveOffer(Response.json({ sdp: 'v=0\r\no=server\r\n' }));
-  await new Promise((r) => setTimeout(r, 10));
+  await vi.waitFor(
+    () => {
+      const ch = FakePeerConnection.instances[0]?.channel;
+      expect(
+        ch?.sent.some(
+          (m) => typeof m === 'string' && JSON.parse(m).op === 'download',
+        ),
+      ).toBe(true);
+    },
+    { timeout: 5000 },
+  );
   const dc = FakePeerConnection.instances[0].channel!;
   dc.receive(
     JSON.stringify({
@@ -627,7 +637,13 @@ test('upload respects upload-ack window, ignores mismatched ids, and closes peer
     'big.bin',
   );
   const run = direct.upload(big, id, 0, { onProgress: vi.fn() });
-  await new Promise((r) => setTimeout(r, 30));
+  await vi.waitFor(
+    () => {
+      expect(binarySent).toBe(2 * 1024 * 1024);
+    },
+    { timeout: 5000 },
+  );
+  await new Promise((r) => setTimeout(r, 20));
   expect(binarySent).toBe(2 * 1024 * 1024);
   dc.receive(
     JSON.stringify({ op: 'error', id, status: 507, error: 'Disk full' }),

@@ -12,7 +12,7 @@ GitHub gets no way into the host: no self-hosted runner, no inbound connection, 
 2. **Update.** `git fetch --force --prune --prune-tags --tags origin` mirrors `main` and the tags as they are on GitHub now, including tags moved or deleted there, and `git reset --hard origin/main` resets the clone. It then runs the updated poller from the clone, so the poller and `deploy.sh` that run are always reviewed `main`. No network: exit 0, next tick.
 3. **Pick.** It reads the live tag from the `TAG=` line of `/opt/storagi/current/BUILD_MANIFEST` (as data; it is never sourced). The candidate is the highest `vX.Y.Z` tag (no leading zeros, nothing after the patch number) whose commit is on `origin/main`. It is deployed only if it is newer than the live tag and than every tag in the state file (below). So the poller never downgrades, never retries a tag that failed, and never redeploys a tag the owner rolled back from.
 4. **CI.** It asks `GET /repos/WilsonXY/storagi/commits/<sha>/check-runs?check_name=check` for the tag's commit. Every `check` run from GitHub Actions on it must be completed with conclusion `success`. No run yet or one still running: next tick. Any other conclusion (failure, cancelled, timed out): the tag is recorded as `ci-failed`, one Discord alert, never retried. Rate limit (HTTP 403/429), any other HTTP status, no network or an unreadable answer: nothing recorded, next tick.
-5. **Deploy.** `scripts/deploy.sh <tag>` from the clone, with `TMPDIR` under the account's home. Its exit status decides:
+5. **Deploy.** `STORAGI_DEPLOY_CHECK=host scripts/deploy.sh <tag>` from the clone, with `TMPDIR` under the account's home. Because CI's `check` job already passed `npm run check` (including fake-browser `web/` jsdom tests) and the Chromium Playwright checks on the exact tag commit, `STORAGI_DEPLOY_CHECK=host` runs `npm run check:host` (`lint:comments`, `server` and `cli` tests, `acceptance`, `deploy`, `typecheck`, and `build`) on the host while falling back to `npm run check` for older releases without `check:host`. Its exit status decides:
 
 | Exit | Meaning | Recorded | Discord |
 | --- | --- | --- | --- |
@@ -167,7 +167,7 @@ To exercise the busy path, keep a download running when the tick fires: the jour
 
 ## Unit settings
 
-[`deploy/storagi-autodeploy.service`](../deploy/storagi-autodeploy.service): `Type=oneshot` so a tick that is still running is not started twice; `TimeoutStartSec=30min` for `npm ci`, the full check and the build on this laptop; `TimeoutStopSec=5min` so a stop during a cutover leaves the helper time to roll back (up to about 150 s) before SIGKILL; `UMask=0077`.
+[`deploy/storagi-autodeploy.service`](../deploy/storagi-autodeploy.service): `Type=oneshot` so a tick that is still running is not started twice; `TimeoutStartSec=30min` for `npm ci`, the host check and the build on this laptop; `TimeoutStopSec=5min` so a stop during a cutover leaves the helper time to roll back (up to about 150 s) before SIGKILL; `UMask=0077`.
 
 The sandbox has one constraint: sudo and the helper run inside the unit, so every setting also binds root there. sudo must gain root through its setuid bit and the helper needs root's capabilities (`setpriv` changing uid, reading `/proc/<pid>/cwd` of `storagi`'s process, `ss` over netlink), so:
 

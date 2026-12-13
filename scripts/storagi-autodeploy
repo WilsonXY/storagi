@@ -78,7 +78,7 @@ main() {
   export TMPDIR=$HOME/.cache/storagi/tmp
   mkdir -p "$TMPDIR"
   status=0
-  "$repo/scripts/deploy.sh" "$tag" 8>&- || status=$?
+  STORAGI_DEPLOY_CHECK=host "$repo/scripts/deploy.sh" "$tag" 8>&- || status=$?
   case $status in
     0) echo "$tag $sha exit-0" >>"$state"; log "$tag ($short) is live"; alert ok "$tag" "✅ Storagi $tag is live" "Commit \`$short\`"; exit 0 ;;
     75) later "$tag ($short): not deployed (exit 75: busy, or no longer newer than the live release)" ;;

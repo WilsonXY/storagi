@@ -27,7 +27,12 @@ trap 'exit 129' HUP; trap 'exit 130' INT; trap 'exit 143' TERM
 
 echo "deploy: building $tag ($commit) in $staging"
 git -C "$repo" archive "$commit" | tar -x -C "$staging"
-(cd "$staging" && npm run setup && npm run check)
+check_cmd=check
+if [[ ${STORAGI_DEPLOY_CHECK-} == host ]] &&
+  (cd "$staging" && node -e "process.exit(require('./package.json').scripts?.['check:host'] ? 0 : 1)"); then
+  check_cmd=check:host
+fi
+(cd "$staging" && npm run setup && npm run "$check_cmd")
 (cd "$staging/server" && npm prune --omit=dev)
 rm -rf "$staging/node_modules" "$staging/web/node_modules"
 if [[ -d $staging/cli ]]; then
