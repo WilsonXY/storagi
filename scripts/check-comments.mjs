@@ -1,9 +1,11 @@
 import { execFileSync } from 'node:child_process';
-import { readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 
 export const BASELINE = 'scripts/comment-baseline.json';
 const SKIPPED = /\.(md|json|png|webp|woff2|ico|svg|txt)$|^LICENSE$/;
+const SKIPPED_DIRS = new Set(['.git', 'node_modules', 'dist']);
 const REGEX_AFTER =
   /^([(,=:[!&|?{};+\-*%<>~^]|return|typeof|case|default|do|else|in|of|new|delete|void|throw|yield|await|)$/;
 const DIRECTIVE = /^\/\/ @vitest-environment \w+$/;
@@ -235,10 +237,33 @@ export function lowered(found, baseline) {
   return next;
 }
 
+function walkFiles(dir, prefix, out) {
+  for (const entry of readdirSync(dir, { withFileTypes: true })) {
+    const rel = prefix ? `${prefix}/${entry.name}` : entry.name;
+    if (entry.isDirectory()) {
+      if (!SKIPPED_DIRS.has(entry.name))
+        walkFiles(join(dir, entry.name), rel, out);
+    } else if (entry.isFile()) {
+      out.push(rel);
+    }
+  }
+}
+
+export function listFiles(root = '.') {
+  if (existsSync(join(root, '.git')))
+    return execFileSync('git', ['ls-files', '-z'], {
+      cwd: root,
+      encoding: 'utf8',
+    })
+      .split('\0')
+      .filter(Boolean);
+  const files = [];
+  walkFiles(root, '', files);
+  return files.sort();
+}
+
 if (import.meta.url === pathToFileURL(process.argv[1] ?? '').href) {
-  const files = execFileSync('git', ['ls-files', '-z'], { encoding: 'utf8' })
-    .split('\0')
-    .filter(Boolean);
+  const files = listFiles();
   const found = countAll(files, (file) => readFileSync(file, 'utf8'));
   let baseline = JSON.parse(readFileSync(BASELINE, 'utf8'));
   if (process.argv.includes('--update')) {
