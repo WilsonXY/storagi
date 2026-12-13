@@ -831,7 +831,8 @@ test('push uses 32 MiB chunks and pull uses parallel Range + If-Range with order
     mode = 'mismatch';
     const outBad = path.join(dir, 'mismatch.bin');
     const bad = await run(['pull', fileId, '-o', outBad], { env });
-    assert.equal(bad.code, 1);
+    assert.equal(bad.code, 1, bad.stderr);
+    assert.match(bad.stderr, /File changed during download/);
     await assert.rejects(stat(outBad), { code: 'ENOENT' });
   } finally {
     await new Promise<void>((resolve) => server.close(() => resolve()));

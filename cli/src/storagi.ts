@@ -423,8 +423,16 @@ async function pull(
       throw new Exit(1, `${target} exists; use --force to overwrite it`);
     throw new Exit(1, `Cannot write ${target}: ${(error as Error).message}`);
   }
+  let streamError: Error | undefined;
+  stream.on('error', (err) => {
+    streamError ??= err;
+  });
   const writeChunk = async (chunk: Uint8Array) => {
-    if (!stream!.write(chunk)) await once(stream!, 'drain');
+    if (streamError) throw streamError;
+    if (!stream!.write(chunk)) {
+      await once(stream!, 'drain');
+      if (streamError) throw streamError;
+    }
   };
   try {
     if (response.status === 200) {
@@ -510,11 +518,16 @@ async function pull(
           for (const buf of buffers) await writeChunk(buf);
         }
       }
+      if (streamError) throw streamError;
       stream.end();
       await finished(stream);
     }
   } catch (error) {
+    const closed = stream.closed
+      ? Promise.resolve()
+      : new Promise<void>((resolve) => stream!.once('close', resolve));
     stream.destroy();
+    await closed;
     await rm(target, { force: true });
     if (error instanceof Exit) throw error;
     throw new Exit(1, `Download failed: ${(error as Error).message}`);
