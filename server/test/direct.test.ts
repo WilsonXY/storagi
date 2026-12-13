@@ -10,6 +10,16 @@ import { upload } from './uploads.js';
 
 type F = Awaited<ReturnType<typeof fixture>>;
 
+const retainedChannels = new Set<DataChannel>();
+
+function retainChannel(dc: DataChannel, onClose?: () => void): void {
+  retainedChannels.add(dc);
+  dc.onClosed(() => {
+    retainedChannels.delete(dc);
+    onClose?.();
+  });
+}
+
 type ClientChannel = {
   pc: PeerConnection;
   dc: DataChannel;
@@ -73,7 +83,7 @@ async function connectDirect(f: F): Promise<ClientChannel> {
       if (waiter) waiter(item);
       else queue.push(item);
     });
-    dc.onClosed(() => {
+    retainChannel(dc, () => {
       isClosed = true;
       resolveClosed();
     });
@@ -150,7 +160,13 @@ async function createUpload(f: F, size: number, name = 'direct.bin') {
   return { location, id: location.split('/').at(-1)! };
 }
 
-after(() => cleanup());
+after(() => {
+  try {
+    cleanup();
+  } finally {
+    retainedChannels.clear();
+  }
+});
 
 test('POST /api/direct/offer rejects non-object JSON and missing or invalid SDP with 400', async () => {
   const f = await fixture();
@@ -552,6 +568,7 @@ test('direct transfer caps concurrent peers at 4 and app.close tears down open p
       maxMessageSize: 262144,
     });
     const extraDc = extraPc.createDataChannel('storagi');
+    retainChannel(extraDc);
     const offer = await createOffer(extraPc);
     const rejected = await f.request('/api/direct/offer', {
       method: 'POST',
@@ -588,7 +605,7 @@ test('direct upload emits upload-ack with id and enforces single channel per pee
     extraDc = client.pc.createDataChannel('storagi');
     let extraClosed = false;
     const extraClosedP = new Promise<void>((resolve) => {
-      extraDc!.onClosed(() => {
+      retainChannel(extraDc!, () => {
         extraClosed = true;
         resolve();
       });

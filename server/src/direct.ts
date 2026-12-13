@@ -45,8 +45,14 @@ async function loadRtc(): Promise<RtcModule | null> {
   return rtcLoading;
 }
 
+const closingChannels = new Set<DataChannel>();
+
 export function cleanupDirectRuntime(): void {
-  rtcModule?.cleanup();
+  try {
+    rtcModule?.cleanup();
+  } finally {
+    closingChannels.clear();
+  }
 }
 
 function rtcConfigFor(origin: string): RtcConfig {
@@ -204,10 +210,24 @@ class DirectPeer {
   }
 
   private attachChannel(dc: DataChannel): void {
+    let onChannelClosed: (() => void) | undefined;
+    closingChannels.add(dc);
+    try {
+      dc.onClosed(() => {
+        closingChannels.delete(dc);
+        onChannelClosed?.();
+      });
+    } catch {
+      closingChannels.delete(dc);
+    }
+    let label = '';
+    try {
+      label = dc.getLabel();
+    } catch {}
     if (
       this.closed ||
       this.revoked ||
-      dc.getLabel() !== 'storagi' ||
+      label !== 'storagi' ||
       this.channels.size >= 1
     ) {
       try {
@@ -232,7 +252,7 @@ class DirectPeer {
       if (op) void op.cancel();
       this.channels.delete(dc);
     };
-    dc.onClosed(cleanupChannel);
+    onChannelClosed = cleanupChannel;
     dc.onError(() => cleanupChannel());
     dc.onMessage((raw) => {
       if (this.closed || this.revoked || !this.channels.has(dc)) return;
