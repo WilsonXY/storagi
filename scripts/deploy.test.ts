@@ -1582,16 +1582,14 @@ test(
   { timeout: 120000 },
   () => {
     const f = fixture();
-    const runWithEnv = (tag: string, extra: Record<string, string> = {}) => {
-      const r = spawnSync(`${f.clone}/scripts/deploy.sh`, [tag], {
-        env: { ...f.env, ...extra },
-        encoding: 'utf8',
-      });
-      if (r.error) throw r.error;
-      return { status: r.status, out: `${r.stdout}${r.stderr}` };
-    };
-    const rFallback = runWithEnv('v1.1.0', { STORAGI_DEPLOY_CHECK: 'host' });
+    sh(
+      f.dir,
+      `git clone -q --bare '${origin}' '${f.dir}/origin.git' && git -C '${f.clone}' remote set-url origin '${f.dir}/origin.git'`,
+    );
+    f.env.STORAGI_DEPLOY_CHECK = 'host';
+    const rFallback = f.run('v1.1.0');
     assert.equal(rFallback.status, 0, rFallback.out);
+    assert.match(rFallback.out, /^> check$/m);
     writeFileSync(
       `${f.clone}/package.json`,
       JSON.stringify({
@@ -1606,9 +1604,16 @@ test(
       f.clone,
       'git commit -qam host-check && git tag v1.2.0 && git push -q origin main v1.2.0',
     );
-    const rHost = runWithEnv('v1.2.0', { STORAGI_DEPLOY_CHECK: 'host' });
+    const rHost = f.run('v1.2.0');
     assert.equal(rHost.status, 0, rHost.out);
-    const rFull = runWithEnv('v1.2.0');
+    assert.match(rHost.out, /^> check:host$/m);
+    f.env.STORAGI_DEPLOY_CHECK = 'other';
+    const rOther = f.run('v1.2.0');
+    assert.equal(rOther.status, 1, rOther.out);
+    assert.match(rOther.out, /^> check$/m);
+    delete f.env.STORAGI_DEPLOY_CHECK;
+    const rFull = f.run('v1.2.0');
     assert.equal(rFull.status, 1, rFull.out);
+    assert.match(rFull.out, /^> check$/m);
   },
 );
