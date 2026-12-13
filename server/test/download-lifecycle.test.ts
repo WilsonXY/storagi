@@ -16,7 +16,6 @@ async function promptly<T>(work: Promise<T>): Promise<T> {
       new Promise<never>((_, reject) => {
         timer = setTimeout(
           () => reject(new Error('Operation blocked by paused download')),
-          // A paused download blocks forever; 10 s leaves room for a busy deploy host.
           10000,
         );
       }),

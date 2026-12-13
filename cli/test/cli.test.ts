@@ -211,7 +211,6 @@ test(
     const { env, file } = await home();
     const elsewhere = path.join(dir, 'elsewhere.json');
     await writeFile(elsewhere, '{}');
-    // Set it after writing: a umask such as the deploy service's 0077 would mask a create mode.
     await chmod(elsewhere, 0o644);
     await mkdir(path.dirname(file), { recursive: true });
     await symlink(elsewhere, file);
