@@ -1,6 +1,15 @@
 import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join, resolve } from 'node:path';
 import { test } from 'node:test';
-import { compare, findComments, lowered } from './check-comments.mjs';
+import {
+  compare,
+  findComments,
+  listFiles,
+  lowered,
+} from './check-comments.mjs';
 
 test('finds line and block comments in scripts, not lookalikes in strings, templates or regexes', () => {
   const src = [
@@ -116,4 +125,52 @@ test('--update only lowers the baseline and drops files that reach zero', () => 
       'b.ts': 1,
     },
   );
+});
+
+test('listFiles and CLI work without a .git directory, skipping node_modules and dist', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'storagi-check-comments-'));
+  const script = resolve('scripts/check-comments.mjs');
+  try {
+    mkdirSync(join(dir, 'scripts'), { recursive: true });
+    mkdirSync(join(dir, 'server/src'), { recursive: true });
+    mkdirSync(join(dir, 'server/node_modules/pkg'), { recursive: true });
+    mkdirSync(join(dir, 'server/dist'), { recursive: true });
+    writeFileSync(join(dir, 'scripts/comment-baseline.json'), '{}\n');
+    writeFileSync(join(dir, 'server/src/app.ts'), 'export const ok = 1;\n');
+    writeFileSync(
+      join(dir, 'server/node_modules/pkg/index.js'),
+      '// ignored dependency comment\n',
+    );
+    writeFileSync(
+      join(dir, 'server/dist/app.js'),
+      '// ignored build output comment\n',
+    );
+    assert.deepEqual(listFiles(dir), [
+      'scripts/comment-baseline.json',
+      'server/src/app.ts',
+    ]);
+    execFileSync(process.execPath, [script], { cwd: dir, stdio: 'pipe' });
+    writeFileSync(
+      join(dir, 'server/src/app.ts'),
+      'export const ok = 1; // banned\n',
+    );
+    assert.throws(
+      () =>
+        execFileSync(process.execPath, [script], {
+          cwd: dir,
+          encoding: 'utf8',
+          stdio: 'pipe',
+        }),
+      (err) => {
+        assert.equal(err.status, 1);
+        assert.match(
+          err.stderr,
+          /server\/src\/app\.ts: 1 comments, baseline 0/,
+        );
+        return true;
+      },
+    );
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
 });

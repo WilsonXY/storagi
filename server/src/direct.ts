@@ -417,6 +417,7 @@ class DirectPeer {
               await lock.unlock().catch(() => {});
             }
           }
+          onDone();
           if (errorStatus === 401) this.revoke(dc);
           else if (errorStatus)
             sendError(dc, errorStatus, errorMessage ?? 'Upload failed', id);
@@ -631,35 +632,37 @@ class DirectPeer {
 
     const run = (async () => {
       try {
+        let earlyError: { status: number; message: string } | undefined;
+        let shouldRevoke = false;
         const opened = await this.locks.with(id, async () => {
           if (cancelled || this.closed || this.revoked || !dc.isOpen())
             return null;
           if (!this.verifySession()) {
-            this.revoke(dc);
+            shouldRevoke = true;
             return null;
           }
           const row = this.storage.get(id);
           if (!row) {
-            sendError(dc, 404, 'Not found', id);
+            earlyError = { status: 404, message: 'Not found' };
             return null;
           }
           if (this.storage.expired(row)) {
-            sendError(dc, 410, 'File expired', id);
+            earlyError = { status: 410, message: 'File expired' };
             return null;
           }
           if (row.uploadedAt === null) {
-            sendError(dc, 404, 'Not found', id);
+            earlyError = { status: 404, message: 'Not found' };
             return null;
           }
           if (offset > row.size) {
-            sendError(dc, 409, 'Invalid download offset', id);
+            earlyError = { status: 409, message: 'Invalid download offset' };
             return null;
           }
           let file;
           try {
             file = await open(path.join(this.storage.filesDir, id), 'r');
           } catch {
-            sendError(dc, 404, 'Not found', id);
+            earlyError = { status: 404, message: 'Not found' };
             return null;
           }
           const release = this.storage.pin(id);
@@ -670,8 +673,15 @@ class DirectPeer {
             etag: `"${row.id}"`,
           };
         });
-        if (!opened) return;
+        if (!opened) {
+          onDone();
+          if (shouldRevoke) this.revoke(dc);
+          else if (earlyError)
+            sendError(dc, earlyError.status, earlyError.message, id);
+          return;
+        }
         const { file, release, size, etag } = opened;
+        let completedBytes: number | null = null;
         try {
           resetActivity();
           sendControl(dc, { op: 'download-ready', id, size, etag });
@@ -724,7 +734,7 @@ class DirectPeer {
             resetActivity();
           }
           if (!cancelled && !this.closed && !this.revoked && dc.isOpen())
-            sendControl(dc, { op: 'download-done', id, bytes: sent });
+            completedBytes = sent;
         } finally {
           clearTimeout(activityTimer);
           activityTimer = undefined;
@@ -732,7 +742,17 @@ class DirectPeer {
           await file.close().catch(() => {});
           release();
         }
+        onDone();
+        if (
+          completedBytes !== null &&
+          !cancelled &&
+          !this.closed &&
+          !this.revoked &&
+          dc.isOpen()
+        )
+          sendControl(dc, { op: 'download-done', id, bytes: completedBytes });
       } catch {
+        onDone();
         sendError(dc, 500, 'Download failed', id);
       } finally {
         clearTimeout(activityTimer);
