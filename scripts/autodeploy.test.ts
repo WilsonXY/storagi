@@ -90,7 +90,7 @@ function fixture(live = 'v1.0.0') {
     `${src}/scripts/deploy.sh`,
     `#!/bin/sh
 fd8=closed; [ -e /proc/$$/fd/8 ] && fd8=open
-echo "$* $(git -C "$(dirname "$0")" rev-parse HEAD) fd8=$fd8 tmp=$TMPDIR" >> "$FAKE_STATE/deploy.log"
+echo "$* $(git -C "$(dirname "$0")" rev-parse HEAD) fd8=$fd8 tmp=$TMPDIR check=\${STORAGI_DEPLOY_CHECK-}" >> "$FAKE_STATE/deploy.log"
 code=$(cat "$FAKE_STATE/deploy-exit" 2>/dev/null || echo 0)
 [ "$code" = 0 ] && printf 'TAG=%s\\n' "$1" > '${manifest}'
 exit "$code"
@@ -244,7 +244,7 @@ test('deploys the highest semver tag on origin/main; malformed, off-main and old
   assert.equal(r.status, 0, r.out);
   assert.match(r.out, new RegExp(`deploying v1\\.10\\.0 \\(${short(sha)}\\)`));
   assert.deepEqual(f.lines('deploy.log'), [
-    `v1.10.0 ${main} fd8=closed tmp=${f.home}/.cache/storagi/tmp`,
+    `v1.10.0 ${main} fd8=closed tmp=${f.home}/.cache/storagi/tmp check=host`,
   ]);
   assert.deepEqual(f.lines('api.log'), [
     `https://api.github.com/repos/WilsonXY/storagi/commits/${sha}/check-runs?check_name=check&per_page=100`,
@@ -554,7 +554,10 @@ test('each tick resets the clone to origin/main and runs that poller and deploy.
   assert.equal(r.out.match(/new-poller-running/g)?.length, 1, r.out);
   assert.equal(sh(f.clone, 'git rev-parse HEAD'), main);
   assert.equal(sh(f.clone, 'git status --porcelain --untracked-files=no'), '');
-  assert.match(f.lines('deploy.log')[0], new RegExp(`^v1\\.2\\.0 ${main} `));
+  assert.match(
+    f.lines('deploy.log')[0],
+    new RegExp(`^v1\\.2\\.0 ${main} .* check=host$`),
+  );
 });
 
 test('tags deleted or moved on origin are followed', async (t) => {

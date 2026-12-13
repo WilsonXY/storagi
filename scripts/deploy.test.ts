@@ -1576,3 +1576,39 @@ test(
     });
   },
 );
+
+test(
+  'deploy.sh runs check:host when STORAGI_DEPLOY_CHECK=host and falls back to check otherwise',
+  { timeout: 120000 },
+  () => {
+    const f = fixture();
+    const runWithEnv = (tag: string, extra: Record<string, string> = {}) => {
+      const r = spawnSync(`${f.clone}/scripts/deploy.sh`, [tag], {
+        env: { ...f.env, ...extra },
+        encoding: 'utf8',
+      });
+      if (r.error) throw r.error;
+      return { status: r.status, out: `${r.stdout}${r.stderr}` };
+    };
+    const rFallback = runWithEnv('v1.1.0', { STORAGI_DEPLOY_CHECK: 'host' });
+    assert.equal(rFallback.status, 0, rFallback.out);
+    writeFileSync(
+      `${f.clone}/package.json`,
+      JSON.stringify({
+        scripts: {
+          setup: 'sh build.sh',
+          check: 'exit 1',
+          'check:host': 'test -f server/dist/src/main.js',
+        },
+      }),
+    );
+    sh(
+      f.clone,
+      'git commit -qam host-check && git tag v1.2.0 && git push -q origin main v1.2.0',
+    );
+    const rHost = runWithEnv('v1.2.0', { STORAGI_DEPLOY_CHECK: 'host' });
+    assert.equal(rHost.status, 0, rHost.out);
+    const rFull = runWithEnv('v1.2.0');
+    assert.equal(rFull.status, 1, rFull.out);
+  },
+);
