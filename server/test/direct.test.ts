@@ -55,6 +55,15 @@ async function connectDirect(f: F): Promise<ClientChannel> {
     maxMessageSize: 262144,
   });
   const dc = pc.createDataChannel('storagi');
+  let isClosed = false;
+  let resolveClosed!: () => void;
+  const closed = new Promise<void>((resolve) => {
+    resolveClosed = resolve;
+  });
+  retainChannel(dc, () => {
+    isClosed = true;
+    resolveClosed();
+  });
   const close = () => {
     try {
       dc.close();
@@ -67,11 +76,6 @@ async function connectDirect(f: F): Promise<ClientChannel> {
   try {
     const queue: (string | Buffer)[] = [];
     const waiters: ((msg: string | Buffer) => void)[] = [];
-    let isClosed = false;
-    let resolveClosed!: () => void;
-    const closed = new Promise<void>((resolve) => {
-      resolveClosed = resolve;
-    });
     dc.onMessage((msg) => {
       const item =
         typeof msg === 'string'
@@ -82,10 +86,6 @@ async function connectDirect(f: F): Promise<ClientChannel> {
       const waiter = waiters.shift();
       if (waiter) waiter(item);
       else queue.push(item);
-    });
-    retainChannel(dc, () => {
-      isClosed = true;
-      resolveClosed();
     });
     const opened = new Promise<void>((resolve, reject) => {
       openTimer = setTimeout(
@@ -161,11 +161,8 @@ async function createUpload(f: F, size: number, name = 'direct.bin') {
 }
 
 after(() => {
-  try {
-    cleanup();
-  } finally {
-    retainedChannels.clear();
-  }
+  cleanup();
+  retainedChannels.clear();
 });
 
 test('POST /api/direct/offer rejects non-object JSON and missing or invalid SDP with 400', async () => {

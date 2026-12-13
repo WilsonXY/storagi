@@ -11,7 +11,7 @@
 ## Root cause
 
 Inspecting `node-datachannel@0.33.7` (`src/cpp/data-channel-wrapper.cpp`, `src/cpp/rtc-wrapper.cpp`):
-- `DataChannelWrapper::DataChannelWrapper()` inserts `this` into the static `DataChannelWrapper::instances` set, but does **not** register `mDataChannelPtr->onClosed(...)`.
+- `DataChannelWrapper::DataChannelWrapper()` inserts `this` into the static `DataChannelWrapper::instances` set and constructs a no-op `mOnClosedCallback`, but does **not** register `mDataChannelPtr->onClosed(...)`.
 - Unlike `PeerConnectionWrapper::~PeerConnectionWrapper()` (which calls `doCleanup(); doClose();`), `DataChannelWrapper::~DataChannelWrapper()` only calls `doClose()` and **omits `doCleanup()` / `instances.erase(this)`**.
 - `instances.erase(this)` only runs inside `DataChannelWrapper::doCleanup()`, which is triggered by `mOnClosedCallback` (only registered when JS calls `dc.onClosed(...)`) or `DataChannelWrapper::CleanupAll()`.
 - Consequently, any `DataChannel` closed without `dc.onClosed(...)` (or garbage-collected before its `onClosed` `ThreadSafeCallback` runs `doCleanup()`) leaves a dangling `DataChannelWrapper*` pointer in `DataChannelWrapper::instances`. When `cleanup()` (`DataChannelWrapper::CloseAll()`) runs at shutdown or test teardown, dereferencing the freed pointer causes `SIGSEGV` (exit 139).
@@ -23,7 +23,7 @@ Inspecting `node-datachannel@0.33.7` (`src/cpp/data-channel-wrapper.cpp`, `src/c
 ## Decisions
 
 - **Retain every `DataChannel` with `dc.onClosed(...)` until `onClosed` fires or `cleanup()` completes.**
-  - In `server/src/direct.ts`, `DirectPeer.attachChannel` now adds every incoming `dc` (accepted or rejected) to a module-level `closingChannels` `Set` and registers `dc.onClosed(...)` before reading its label or calling `dc.close()`. `closingChannels.delete(dc)` runs inside `onClosed` (after which `node-datachannel` calls `doCleanup()` and erases `this` from `instances`), and `cleanupDirectRuntime()` clears `closingChannels` in a `finally` block after `rtcModule?.cleanup()`.
+  - In `server/src/direct.ts`, `DirectPeer.attachChannel` now adds every incoming `dc` (accepted or rejected) to a module-level `closingChannels` `Set` and registers `dc.onClosed(...)` before reading its label or calling `dc.close()`. `closingChannels.delete(dc)` runs inside `onClosed` (after which `node-datachannel` calls `doCleanup()` and erases `this` from `instances`), and `cleanupDirectRuntime()` clears `closingChannels` after `rtcModule?.cleanup()` succeeds.
   - In `server/test/direct.test.ts`, `retainChannel(dc, onClose?)` applies the same guarantee to every client-side `DataChannel` (including `extraDc` in the peer-cap test), clearing `retainedChannels` in `after()` after `cleanup()`.
   - Recorded in `docs/adr/0016-direct-webrtc-and-transfer-fast-path.md` so future edits do not remove the non-obvious `onClosed` registration on rejected channels.
 
@@ -49,6 +49,7 @@ Inspecting `node-datachannel@0.33.7` (`src/cpp/data-channel-wrapper.cpp`, `src/c
 ## Findings and limitations
 
 - `0.33.7` is the latest published version of `node-datachannel` on npm; this JS-side retention + `onClosed` registration works around the upstream C++ destructor bug cleanly without patching native code.
+- If a remote channel closes in the narrow window before `attachChannel` registers `dc.onClosed(...)` and `onClosed` does not fire retroactively, that channel stays retained in `closingChannels` until `cleanupDirectRuntime()` (bounded by owner-only auth and `MAX_PEERS = 4`), which is safer than dropping the reference and risking a `SIGSEGV`.
 
 ## Handoff
 
