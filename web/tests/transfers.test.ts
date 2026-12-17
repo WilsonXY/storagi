@@ -14,6 +14,7 @@ const mocks = vi.hoisted(() => {
   >();
   let seq = 0;
   return {
+    findPrevious: undefined as (() => Promise<unknown[]>) | undefined,
     uploads: [] as {
       file: File;
       options: UploadOptions;
@@ -51,11 +52,13 @@ vi.mock('tus-js-client', () => ({
   Upload: class {
     start = vi.fn();
     abort = vi.fn().mockResolvedValue(undefined);
-    findPreviousUploads = vi
-      .fn()
-      .mockResolvedValue([
-        { uploadUrl: 'http://localhost:3000/api/uploads/existing' },
-      ]);
+    findPreviousUploads = vi.fn(() =>
+      mocks.findPrevious
+        ? mocks.findPrevious()
+        : Promise.resolve([
+            { uploadUrl: 'http://localhost:3000/api/uploads/existing' },
+          ]),
+    );
     resumeFromPreviousUpload = vi.fn();
     constructor(
       public file: File,
@@ -907,4 +910,72 @@ test('direct upload persists fingerprint for reload resume and falls back if upl
     ),
   ).toBe(true);
   expect(mocks.stored.size).toBe(0);
+});
+
+test('pause and resume while tus preparation is pending does not start duplicate uploads', async () => {
+  let releasePrevious!: (value: unknown[]) => void;
+  let calls = 0;
+  let pendingFirst = true;
+  mocks.findPrevious = () => {
+    calls++;
+    if (pendingFirst) {
+      pendingFirst = false;
+      return new Promise((resolve) => {
+        releasePrevious = resolve;
+      });
+    }
+    return Promise.resolve([]);
+  };
+  const fetcher = vi.fn(async (url: RequestInfo | URL) =>
+    Response.json(
+      String(url) === '/api/session'
+        ? {
+            authenticated: true,
+            csrfToken: 'test-csrf',
+            retentionDays: 30,
+            shelf: {
+              files: [],
+              textCount: 0,
+              retentionDays: 30,
+              usedBytes: 0,
+              reservedBytes: 0,
+              budgetBytes: 200 * 1024 ** 3,
+            },
+          }
+        : {
+            files: [],
+            textCount: 0,
+            retentionDays: 30,
+            usedBytes: 0,
+            reservedBytes: 0,
+            budgetBytes: 200 * 1024 ** 3,
+          },
+    ),
+  );
+  document.body.innerHTML = '<main id="app"></main>';
+  await createDashboard(document.querySelector('#app')!, { fetch: fetcher });
+  const file = new File(['hello'], 'race.bin', { lastModified: 42 });
+  try {
+    select(file);
+    await vi.waitFor(() => expect(calls).toBe(1));
+    document.querySelector<HTMLButtonElement>('[data-action="pause"]')!.click();
+    await vi.waitFor(() =>
+      expect(
+        document.querySelector<HTMLButtonElement>('[data-action="resume"]'),
+      ).not.toBeNull(),
+    );
+    document
+      .querySelector<HTMLButtonElement>('[data-action="resume"]')!
+      .click();
+    await vi.waitFor(() =>
+      expect(mocks.uploads[0].start).toHaveBeenCalledTimes(1),
+    );
+    releasePrevious([]);
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(mocks.uploads).toHaveLength(1);
+    expect(mocks.uploads[0].start).toHaveBeenCalledTimes(1);
+  } finally {
+    mocks.findPrevious = undefined;
+  }
 });

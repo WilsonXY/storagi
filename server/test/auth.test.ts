@@ -289,3 +289,44 @@ test('successful callback replay ledger is bounded without evicting previous suc
     await rm(dir, { recursive: true, force: true });
   }
 });
+
+test('GET /api/session bootstraps shelf matching GET /api/files for owner and withholds it when unauthenticated', async () => {
+  const { fixture } = await import('./fixtures.js');
+  const { upload } = await import('./uploads.js');
+  const f = await fixture(1024);
+  try {
+    await upload(f, 'boot payload', 'note.txt');
+    const createdText = await f.request('/api/texts', {
+      method: 'POST',
+      headers: { ...f.headers, 'content-type': 'application/json' },
+      body: JSON.stringify({ text: 'hello shelf' }),
+    });
+    assert.equal(createdText.status, 201);
+
+    const sessionRes = await f.request('/api/session', { headers: f.headers });
+    assert.equal(sessionRes.status, 200);
+    assert.equal(sessionRes.headers.get('cache-control'), 'no-store');
+    const session = await sessionRes.json();
+
+    const filesRes = await f.request('/api/files', { headers: f.headers });
+    assert.equal(filesRes.status, 200);
+    const files = await filesRes.json();
+
+    assert.equal(session.authenticated, true);
+    assert.equal(session.retentionDays, files.retentionDays);
+    assert.equal(session.name, 'Ada Lovelace');
+    assert.equal(session.picture, 'https://lh3.googleusercontent.com/a/photo');
+    assert.deepEqual(session.shelf, files);
+    assert.equal(session.shelf.files.length, 1);
+    assert.equal(session.shelf.files[0].name, 'note.txt');
+    assert.equal(session.shelf.textCount, 1);
+
+    const unauth = await f.request('/api/session');
+    assert.equal(unauth.status, 401);
+    assert.equal(unauth.headers.get('cache-control'), 'no-store');
+    const unauthBody = await unauth.json();
+    assert.equal('shelf' in unauthBody, false);
+  } finally {
+    await f.close();
+  }
+});

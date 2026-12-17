@@ -9,7 +9,7 @@ Before working, read [README.md](README.md), [GLOSSARY.md](GLOSSARY.md), the dec
 - Use distinct delegated agents for meaningful stages.
 - Follow the stage record rules and template, including coordination, reviews and failures. The coordinator writes read-only review records. Delegate prompts must name the stage record, scope and acceptance checks.
 
-- Write no code comments; `npm run lint:comments` enforces it. Put the reason for a non-obvious decision in an ADR, a test or the code itself. Use `/delete-comment` to remove the remaining ones.
+- Write no code comments; `npm run lint:comments` enforces it. Use `/delete-comment` to remove the remaining ones.
 
 ## Boundaries
 

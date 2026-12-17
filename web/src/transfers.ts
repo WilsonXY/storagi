@@ -1,15 +1,16 @@
-import {
-  Upload,
-  canStoreURLs,
-  defaultOptions,
-  type DetailedError,
-  type UploadOptions,
-} from 'tus-js-client';
+import type { Upload, DetailedError, UploadOptions } from 'tus-js-client';
 import type { Transfer } from './transfer-view';
 import { bytes } from './formatting';
 import { fileDrop } from './ui';
 import { CSRF_HEADER, needsCsrf, offline, sessionExpired } from './request';
 import { DirectError, DirectTransportError, type DirectClient } from './direct';
+
+let tusPromise: Promise<typeof import('tus-js-client')> | undefined;
+const loadTus = () =>
+  (tusPromise ??= import('tus-js-client').catch((error) => {
+    tusPromise = undefined;
+    throw error;
+  }));
 
 type Item = Transfer & {
   file: File;
@@ -19,6 +20,7 @@ type Item = Transfer & {
   directCancel?: AbortController;
   directPause?: AbortController;
   directDone?: Promise<void>;
+  attempt?: number;
 };
 
 function encodeMetadata(meta: Record<string, string>) {
@@ -64,11 +66,24 @@ export function setupTransfers(
   const render = (item: Item) => {
     if (!stopped) hooks.view.render(item);
   };
+  let storageWarned = false;
+  const warnNoStorage = (canStoreURLs: boolean) => {
+    if (storageWarned || canStoreURLs || stopped) return;
+    storageWarned = true;
+    hooks.notice(
+      'Browser storage is unavailable. Keep this tab open: resume after closing it may not work.',
+      true,
+    );
+  };
   const forgetStored = (item: Item) => {
     const key = item.urlStorageKey;
     item.urlStorageKey = undefined;
-    if (key && defaultOptions?.urlStorage)
-      void defaultOptions.urlStorage.removeUpload(key).catch(() => {});
+    if (key)
+      void loadTus()
+        .then(({ defaultOptions }) =>
+          defaultOptions?.urlStorage?.removeUpload(key),
+        )
+        .catch(() => {});
   };
   function fail(item: Item, status: number, customMessage?: string) {
     if (stopped || item.state !== 'uploading') return;
@@ -118,19 +133,23 @@ export function setupTransfers(
         filetype: item.file.type || 'application/octet-stream',
       };
       let fingerprint: string | undefined;
-      if (
-        canStoreURLs &&
-        defaultOptions?.fingerprint &&
-        defaultOptions?.urlStorage
-      ) {
-        try {
-          fingerprint = await defaultOptions.fingerprint(item.file, {
+      let tus: typeof import('tus-js-client') | undefined;
+      try {
+        tus = await loadTus();
+        if (stopped || item.state !== 'uploading') return 'stopped';
+        warnNoStorage(tus.canStoreURLs);
+        if (
+          tus.canStoreURLs &&
+          tus.defaultOptions?.fingerprint &&
+          tus.defaultOptions?.urlStorage
+        ) {
+          fingerprint = await tus.defaultOptions.fingerprint(item.file, {
             endpoint: '/api/uploads',
             metadata,
           });
           if (!item.uploadUrl) {
             const previous =
-              await defaultOptions.urlStorage.findUploadsByFingerprint(
+              await tus.defaultOptions.urlStorage.findUploadsByFingerprint(
                 fingerprint,
               );
             const safe = previous.find(
@@ -141,8 +160,8 @@ export function setupTransfers(
               item.urlStorageKey = safe.urlStorageKey ?? undefined;
             }
           }
-        } catch {}
-      }
+        }
+      } catch {}
       if (stopped || item.state !== 'uploading') return 'stopped';
       if (item.uploadUrl) {
         if (!allowedURL(item.uploadUrl)) {
@@ -226,9 +245,9 @@ export function setupTransfers(
           return 'handled';
         }
         item.uploadUrl = resolved;
-        if (fingerprint && defaultOptions?.urlStorage) {
+        if (fingerprint && tus?.defaultOptions?.urlStorage) {
           try {
-            item.urlStorageKey = await defaultOptions.urlStorage.addUpload(
+            item.urlStorageKey = await tus.defaultOptions.urlStorage.addUpload(
               fingerprint,
               {
                 uploadUrl: resolved,
@@ -303,6 +322,7 @@ export function setupTransfers(
     const item = items.find((item) => item.state === 'queued');
     if (!item) return;
     active = item;
+    const attempt = (item.attempt = (item.attempt ?? 0) + 1);
     item.state = 'uploading';
     item.metrics.reset();
     item.metrics.progress(item.sent, item.file.size);
@@ -311,7 +331,8 @@ export function setupTransfers(
       const outcome = await tryDirect(item);
       if (outcome !== 'fallback') return;
     }
-    if (stopped || item.state !== 'uploading') return;
+    if (stopped || item.state !== 'uploading' || item.attempt !== attempt)
+      return;
     const options: UploadOptions = {
       endpoint: '/api/uploads',
       ...(item.uploadUrl ? { uploadUrl: item.uploadUrl } : {}),
@@ -373,18 +394,26 @@ export function setupTransfers(
     };
     try {
       if (!item.upload) {
+        const { Upload, canStoreURLs } = await loadTus();
+        if (stopped || item.state !== 'uploading' || item.attempt !== attempt)
+          return;
+        warnNoStorage(canStoreURLs);
         item.upload = new Upload(item.file, options);
         if (!item.uploadUrl) {
           const previous = await item.upload.findPreviousUploads();
+          if (stopped || item.state !== 'uploading' || item.attempt !== attempt)
+            return;
           const safe = previous.find(
             (upload) => upload.uploadUrl && allowedURL(upload.uploadUrl),
           );
           if (safe) item.upload.resumeFromPreviousUpload(safe);
         }
       }
-      if (!stopped && item.state === 'uploading') item.upload.start();
+      if (!stopped && item.state === 'uploading' && item.attempt === attempt)
+        item.upload.start();
     } catch {
-      if (item.state !== 'uploading') return;
+      if (stopped || item.state !== 'uploading' || item.attempt !== attempt)
+        return;
       active = undefined;
       item.state = 'error';
       item.message =
@@ -502,6 +531,7 @@ export function setupTransfers(
       return;
     }
     const wasActive = active === item;
+    item.attempt = (item.attempt ?? 0) + 1;
     item.state = action === 'pause' ? 'paused' : 'cancelling';
     render(item);
     try {
@@ -544,11 +574,6 @@ export function setupTransfers(
       void pump();
     }
   }
-  if (!canStoreURLs)
-    hooks.notice(
-      'Browser storage is unavailable. Keep this tab open: resume after closing it may not work.',
-      true,
-    );
   return () => {
     stopped = true;
     stopDrop();

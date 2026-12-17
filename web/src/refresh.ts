@@ -34,6 +34,13 @@ export class AutoRefresh extends EventTarget {
   get remaining() {
     return Math.max(0, Math.ceil((this.next - Date.now()) / 1000));
   }
+  seed() {
+    if (this.dead) return;
+    this.last = Date.now();
+    this.error = null;
+    this.next = Date.now() + 60_000;
+    this.emit();
+  }
   now(): Promise<void> {
     if (this.pending && !this.started) return this.pending;
     if (this.pending)

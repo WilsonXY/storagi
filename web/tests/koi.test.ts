@@ -1,12 +1,15 @@
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
-import { KoiPond, KoiMark, orbitAt, orbitLoader } from '../src/koi';
+import { KoiPond, orbitAt, orbitLoader } from '../src/koi';
+import { KoiMark } from '../src/koi-mark';
 import { setMotionPref } from '../src/preferences';
 let readback: ReturnType<typeof vi.fn>,
   disconnected: ReturnType<typeof vi.fn>,
+  resizeCallbacks: ResizeObserverCallback[],
   frames: Map<number, FrameRequestCallback>;
 beforeEach(() => {
   localStorage.clear();
   frames = new Map();
+  resizeCallbacks = [];
   let seq = 0;
   vi.stubGlobal(
     'requestAnimationFrame',
@@ -23,6 +26,9 @@ beforeEach(() => {
   vi.stubGlobal(
     'ResizeObserver',
     class {
+      constructor(callback: ResizeObserverCallback) {
+        resizeCallbacks.push(callback);
+      }
       observe() {}
       disconnect = disconnected;
     },
@@ -130,4 +136,24 @@ test('orbit preserves the continuous path, follows motion changes and can be des
   setMotionPref('static');
   setMotionPref('swim');
   expect(frames.size).toBe(0);
+});
+test('pond skips document.fonts.load while zero-sized and loads once visible', async () => {
+  const load = vi.fn().mockResolvedValue([]);
+  Object.defineProperty(document, 'fonts', {
+    configurable: true,
+    value: { load },
+  });
+  let rect = { x: 0, y: 0, left: 0, top: 0, width: 0, height: 0 } as DOMRect;
+  const c = document.createElement('canvas');
+  vi.spyOn(c, 'getBoundingClientRect').mockImplementation(() => rect);
+  document.body.append(c);
+  const pond = new KoiPond(c);
+  expect(load).not.toHaveBeenCalled();
+  rect = { x: 0, y: 0, left: 0, top: 0, width: 80, height: 60 } as DOMRect;
+  for (const callback of resizeCallbacks) callback([], {} as ResizeObserver);
+  expect(load).toHaveBeenCalledTimes(1);
+  expect(load).toHaveBeenCalledWith('500 11px "Storagi Mono"');
+  for (const callback of resizeCallbacks) callback([], {} as ResizeObserver);
+  expect(load).toHaveBeenCalledTimes(1);
+  pond.destroy();
 });

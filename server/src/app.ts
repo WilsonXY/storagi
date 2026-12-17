@@ -20,6 +20,7 @@ import {
   type FileListing,
   type PairingApproved,
   type Scope,
+  type SessionInfo,
   type TextItem,
   type TextListing,
 } from './contract.js';
@@ -298,6 +299,32 @@ export async function createApp(config: Config, options: AppOptions = {}) {
     const row = storage.get(id);
     if (!row) throw new HttpError(404, 'Not found');
     if (storage.expired(row)) throw new HttpError(410, 'File expired');
+  }
+  function listFiles(q = ''): FileListing {
+    const query = q.toLocaleLowerCase();
+    const files = storage
+      .rows()
+      .filter(
+        (r) =>
+          r.uploadedAt !== null &&
+          !storage.expired(r) &&
+          r.name.toLocaleLowerCase().includes(query),
+      )
+      .sort((a, b) => b.uploadedAt! - a.uploadedAt! || b.id.localeCompare(a.id))
+      .map((r) => ({
+        id: r.id,
+        name: r.name,
+        size: r.size,
+        uploadedAt: new Date(r.uploadedAt!).toISOString(),
+        expiresAt: new Date(r.expiresAt).toISOString(),
+        source: r.source,
+      }));
+    return {
+      files,
+      textCount: storage.textCount(),
+      retentionDays: storage.retentionDays(),
+      ...storage.usage(),
+    };
   }
 
   const tus = new TusServer({
@@ -624,13 +651,16 @@ export async function createApp(config: Config, options: AppOptions = {}) {
       method: ['GET'],
       path: '/api/session',
       access: 'owner',
-      handle: ({ res, session }) =>
+      handle: ({ res, session }) => {
+        const shelfListing = listFiles('');
         json(res, 200, {
           authenticated: true,
           csrfToken: session!.csrf,
-          retentionDays: storage.retentionDays(),
+          retentionDays: shelfListing.retentionDays,
           ...auth.profile(),
-        }),
+          shelf: shelfListing,
+        } satisfies SessionInfo);
+      },
     },
     {
       method: ['POST'],
@@ -735,34 +765,8 @@ export async function createApp(config: Config, options: AppOptions = {}) {
       method: ['GET'],
       path: '/api/files',
       access: 'files:read',
-      handle: ({ res, url }) => {
-        const q = (url.searchParams.get('q') || '').toLocaleLowerCase();
-        const files = storage
-          .rows()
-          .filter(
-            (r) =>
-              r.uploadedAt !== null &&
-              !storage.expired(r) &&
-              r.name.toLocaleLowerCase().includes(q),
-          )
-          .sort(
-            (a, b) => b.uploadedAt! - a.uploadedAt! || b.id.localeCompare(a.id),
-          )
-          .map((r) => ({
-            id: r.id,
-            name: r.name,
-            size: r.size,
-            uploadedAt: new Date(r.uploadedAt!).toISOString(),
-            expiresAt: new Date(r.expiresAt).toISOString(),
-            source: r.source,
-          }));
-        json(res, 200, {
-          files,
-          textCount: storage.textCount(),
-          retentionDays: storage.retentionDays(),
-          ...storage.usage(),
-        } satisfies FileListing);
-      },
+      handle: ({ res, url }) =>
+        json(res, 200, listFiles(url.searchParams.get('q') || '')),
     },
     {
       method: ['GET'],
