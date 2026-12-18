@@ -23,7 +23,7 @@ import {
   setPreviewPref,
   onMotionChange,
 } from './preferences';
-import { KoiPond, KoiMark, orbitLoader } from './koi';
+import { KoiPond, orbitLoader } from './koi';
 import { esc, blocks, blockCount, createToast } from './ui';
 import { createTextShelf } from './text-shelf';
 import { createAgents } from './agents';
@@ -36,7 +36,11 @@ import {
 } from './direct';
 import { createRetentionSetting } from './retention-setting';
 import { createHoverPreview, previewKind } from './hover-preview';
-import type { FileListing, ShelfFile } from '../../server/src/contract';
+import type {
+  FileListing,
+  SessionInfo,
+  ShelfFile,
+} from '../../server/src/contract';
 type Shelf = Omit<FileListing, 'retentionDays' | 'textCount'> &
   Partial<FileListing>;
 type Writable = {
@@ -97,10 +101,20 @@ export async function createDashboard(
     cleanups.push(() => p.destroy());
     return p;
   }
-  function mark(canvas: string, still = false) {
+  function mark(canvas: string, still = false, onError?: () => void) {
     if (!drawing) return;
-    const m = new KoiMark($(canvas), { radius: 40, static: still });
-    cleanups.push(() => m.destroy());
+    const { signal } = events;
+    void import('./koi-mark')
+      .then(({ KoiMark }) => {
+        if (disposed || signal.aborted) return;
+        const el = root.querySelector<HTMLCanvasElement>(canvas);
+        if (!el) return;
+        const m = new KoiMark(el, { radius: 40, static: still });
+        cleanups.push(() => m.destroy());
+      })
+      .catch(() => {
+        if (!disposed && !signal.aborted) onError?.();
+      });
   }
   function locked(expired = false) {
     active = false;
@@ -129,22 +143,28 @@ export async function createDashboard(
       dim,
     };
   }
-  root.innerHTML =
-    '<section class="loading" id="loading"><div class="loading-inner" id="loader"><p>Opening your shelf…</p></div></section>';
   const loader = orbitLoader(56);
-  $('#loader').prepend(loader);
+  const existingLoader = root.querySelector<HTMLElement>('#loader');
+  if (existingLoader) {
+    const status =
+      existingLoader.querySelector('p') ?? document.createElement('p');
+    status.textContent = 'Opening your shelf…';
+    existingLoader.replaceChildren(loader, status);
+  } else {
+    root.innerHTML =
+      '<section class="loading" id="loading"><div class="loading-inner" id="loader"><p>Opening your shelf…</p></div></section>';
+    $('#loader').prepend(loader);
+  }
   cleanups.push(() => loader.destroy());
-  let session: {
+  let session: Partial<Omit<SessionInfo, 'authenticated' | 'csrfToken'>> & {
     authenticated: boolean;
     csrfToken: string;
-    retentionDays?: number;
-    name?: string | null;
-    picture?: string | null;
   };
   try {
     const response = await dependencies.fetch('/api/session', {
       credentials: 'same-origin',
-    });
+      priority: 'high',
+    } as RequestInit);
     if (disposed) return destroy;
     if (response.status === 401 || response.status === 403) {
       locked();
@@ -205,7 +225,9 @@ export async function createDashboard(
     },
     sort: Sort = null,
     order: string[] = [],
-    emptyMark = false;
+    emptyMark = false,
+    listed = false,
+    bootingText = false;
   const renderRows = () => {
     if (!active) return;
     renderInbox();
@@ -324,19 +346,11 @@ export async function createDashboard(
     }
     setOffline(false);
   });
-  async function inbox() {
-    const result: Shelf = await (
-      await request('/api/files', { listing: true })
-    )
-      .json()
-      .catch((error) => {
-        setOffline(true);
-        throw error;
-      });
-    if (!active) return;
+  function applyShelf(result: Shelf) {
     const known = new Set(shelf.files.map((f) => f.id));
     const hadFiles = shelf.files.length > 0;
     const previousDays = shelf.retentionDays;
+    listed = true;
     shelf = result;
     retention.listed(previousDays);
     texts.setCount(result.textCount);
@@ -348,6 +362,18 @@ export async function createDashboard(
     if (hadFiles)
       for (const row of root.querySelectorAll<HTMLElement>('#groups .row'))
         if (!known.has(row.dataset.id!)) row.classList.add('arrived');
+  }
+  async function inbox() {
+    const result: Shelf = await (
+      await request('/api/files', { listing: true })
+    )
+      .json()
+      .catch((error) => {
+        setOffline(true);
+        throw error;
+      });
+    if (!active) return;
+    applyShelf(result);
   }
   const retry = new OfflineRetry(async () => {
     await auto.now();
@@ -377,7 +403,9 @@ export async function createDashboard(
   });
   const direct = createDirectClient(request);
   cleanups.push(direct.destroy);
-  const texts = createTextShelf(root, request, toast, () => auto.now());
+  const texts = createTextShelf(root, request, toast, () =>
+    bootingText ? Promise.resolve() : auto.now(),
+  );
   cleanups.push(texts.destroy);
   const agents = createAgents(root, request);
   cleanups.push(agents.destroy);
@@ -459,14 +487,16 @@ export async function createDashboard(
     }
     $('#sort-clear').hidden = !sort;
     $('.list-head').hidden = !all.length;
-    $('#empty').hidden = !!all.length || offline;
+    $('#empty').hidden = !listed || !!all.length || offline;
     $('#no-match').hidden = !all.length || !!files.length;
     $('#no-match').textContent =
       `No filenames match “${$<HTMLInputElement>('#search').value}”. Press Esc to clear the search.`;
     $('#nav-files').textContent = String(all.length);
-    if (!all.length && !offline && !emptyMark) {
-      mark('#koi-mark');
+    if (listed && !all.length && !offline && !emptyMark) {
       emptyMark = true;
+      mark('#koi-mark', false, () => {
+        emptyMark = false;
+      });
     }
     preview.rendered(before);
     syncRows();
@@ -1361,7 +1391,9 @@ export async function createDashboard(
       },
     }),
   );
+  bootingText = Boolean(session.shelf && initialTab === 'text');
   tab(initialTab);
+  bootingText = false;
   panel(false);
   let wide = innerWidth >= 1180;
   listen(window, 'resize', () => {
@@ -1371,7 +1403,25 @@ export async function createDashboard(
       openTransfers();
     else view(app.dataset.view ?? 'shelf');
   });
-  await auto.now();
+  if (session.shelf) {
+    applyShelf(session.shelf);
+    auto.seed();
+    if (initialTab === 'text') {
+      try {
+        await texts.refresh();
+        if (active) {
+          setOffline(false);
+          auto.seed();
+        }
+      } catch (error) {
+        const reason = error as { name?: string; status?: number };
+        if (reason?.name !== 'AbortError' && isOffline(reason?.status))
+          setOffline(true);
+      }
+    }
+  } else {
+    await auto.now();
+  }
   return destroy;
 }
 const sortWords: Record<SortKey, [string, string, string]> = {

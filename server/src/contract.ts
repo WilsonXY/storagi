@@ -37,6 +37,14 @@ export type FileListing = {
   reservedBytes: number;
   budgetBytes: number;
 };
+export type SessionInfo = {
+  authenticated: true;
+  csrfToken: string;
+  retentionDays: number;
+  name: string | null;
+  picture: string | null;
+  shelf: FileListing;
+};
 export type TextItem = {
   id: string;
   text: string;

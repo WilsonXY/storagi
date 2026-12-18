@@ -226,3 +226,28 @@ test('timer and queued refresh failures are contained and leave the next refresh
   expect(ar.error).toBeNull();
   ar.destroy();
 });
+
+test('seed records fresh timestamp, clears error, resets countdown, emits change, and ignores dead instances', async () => {
+  const fetcher = vi.fn().mockRejectedValueOnce(new Error('offline'));
+  const ar = new AutoRefresh(fetcher);
+  const changes = vi.fn();
+  ar.addEventListener('change', changes);
+  await ar.now();
+  expect(ar.error).toBeInstanceOf(Error);
+  await vi.advanceTimersByTimeAsync(25_000);
+  expect(ar.remaining).toBe(35);
+  changes.mockClear();
+  ar.seed();
+  expect(ar.last).toBe(Date.now());
+  expect(ar.error).toBeNull();
+  expect(ar.remaining).toBe(60);
+  expect(changes).toHaveBeenCalledOnce();
+  expect(fetcher).toHaveBeenCalledTimes(1);
+  const seededAt = ar.last;
+  ar.destroy();
+  changes.mockClear();
+  await vi.advanceTimersByTimeAsync(5000);
+  ar.seed();
+  expect(ar.last).toBe(seededAt);
+  expect(changes).not.toHaveBeenCalled();
+});

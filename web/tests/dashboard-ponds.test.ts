@@ -23,11 +23,13 @@ vi.mock('../src/koi', () => ({
       ponds.push(this);
     }
   },
+  orbitLoader: () =>
+    Object.assign(document.createElement('div'), { destroy() {} }),
+}));
+vi.mock('../src/koi-mark', () => ({
   KoiMark: class {
     destroy() {}
   },
-  orbitLoader: () =>
-    Object.assign(document.createElement('div'), { destroy() {} }),
 }));
 import { createDashboard } from '../src/dashboard';
 import { setMotionPref } from '../src/preferences';
