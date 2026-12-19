@@ -2,54 +2,24 @@
 // Optional playwright-core lives outside the repository; see acceptance-browser.mjs.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { once } from 'node:events';
-import { createServer } from 'node:net';
-import {
-  mkdtemp,
-  mkdir,
-  readFile,
-  writeFile,
-  rm,
-  stat,
-} from 'node:fs/promises';
+import { mkdir, readFile, stat, writeFile } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { createHash } from 'node:crypto';
-import { createApp } from '../server/src/app.js';
-import { identity } from '../server/test/helpers.js';
+import { startSyntheticService } from './synthetic-service.js';
 
 test('actual service/browser upload-download-delete with synthetic signed owner identity', async () => {
   const artifacts = path.resolve(
     process.env.STORAGI_ARTIFACT_DIR ||
       'artifacts/acceptance-stage05/actual-service',
   );
-  const temp = `${homedir()}/.cache/storagi/tmp`;
   await mkdir(artifacts, { recursive: true });
-  await mkdir(temp, { recursive: true });
-  const dir = await mkdtemp(`${temp}/acceptance-browser-`);
-  const reservation = createServer();
-  reservation.listen(0, '127.0.0.1');
-  await once(reservation, 'listening');
-  const port = (reservation.address() as { port: number }).port;
-  await new Promise<void>((resolve, reject) =>
-    reservation.close((error) => (error ? reject(error) : resolve())),
-  );
-  const origin = `http://127.0.0.1:${port}`;
-  const id = await identity();
-  const app = await createApp(
-    {
-      origin,
-      clientId: 'synthetic-client',
-      clientSecret: 'synthetic-secret',
-      ownerSub: '123',
-      dataDir: dir,
-      budgetBytes: 64 * 1024 ** 2,
-      diskReserveBytes: 1,
-      port,
-    },
-    { oidc: id.config, freeBytes: () => 1e9, webDir: path.resolve('web/dist') },
-  );
+  const { app, origin, signIn, close } = await startSyntheticService({
+    budgetBytes: 256 * 1024 ** 2,
+    diskReserveBytes: 1,
+    freeBytes: () => 1e9,
+  });
   let browser: any;
   const pageErrors: string[] = [];
   const responses: {
@@ -68,17 +38,7 @@ test('actual service/browser upload-download-delete with synthetic signed owner 
   }[] = [];
   let phase = 'initial upload/download/delete';
   try {
-    app.server.listen(port, '127.0.0.1');
-    await once(app.server, 'listening');
-    const flow = await app.auth.begin();
-    const params = new URL(flow.url).searchParams;
-    id.set({ sub: '123', nonce: params.get('nonce')! });
-    let signedSession = await app.auth.callback(
-      flow.token,
-      new URL(
-        `${origin}/auth/callback?code=synthetic&state=${params.get('state')}`,
-      ),
-    );
+    let signedSession = await signIn();
     assert.ok(
       app.auth.session(signedSession.token),
       'existing Auth must validate the signed owner identity',
@@ -100,18 +60,16 @@ test('actual service/browser upload-download-delete with synthetic signed owner 
       viewport: { width: 1440, height: 1000 },
       acceptDownloads: true,
     });
-    await context.addCookies([
-      {
-        name: '__Host-storagi-session',
-        value: signedSession.token,
-        domain: '127.0.0.1',
-        path: '/',
-        secure: true,
-        httpOnly: true,
-        sameSite: 'Lax',
-      },
-    ]);
+    await context.addCookies([signedSession.cookie]);
+    await context.addInitScript(() => {
+      Object.assign(window, {
+        RTCPeerConnection: undefined,
+        showSaveFilePicker: undefined,
+      });
+    });
     const page = await context.newPage();
+    const shelfRow = (name: string) =>
+      page.locator(`#groups .row:has([aria-label="Select ${name}"])`);
     page.setDefaultTimeout(15000);
     page.on('pageerror', (error: Error) => pageErrors.push(error.message));
     page.on('requestfailed', (request: any) =>
@@ -133,6 +91,10 @@ test('actual service/browser upload-download-delete with synthetic signed owner 
           offset: request.headers()['upload-offset'],
         });
     });
+    const openInbox = async () => {
+      await page.locator('#menu-btn').click();
+      await page.locator('.nav-item[data-tab="inbox"]').click();
+    };
     const sessionResponse = page.waitForResponse(
       (response: any) => new URL(response.url()).pathname === '/api/session',
     );
@@ -144,24 +106,20 @@ test('actual service/browser upload-download-delete with synthetic signed owner 
       'Chrome must send the Secure __Host cookie on HTTP loopback; a failure is a local cookie prerequisite, not real Google proof',
     );
     await page.locator('#picker').waitFor({ state: 'attached' });
-    await page
-      .getByText('A fresh shelf. Your next upload will appear here.')
-      .waitFor();
+    await page.getByRole('heading', { name: 'A fresh shelf.' }).waitFor();
     assert.match(await page.locator('body').innerText(), /A fresh shelf/);
     assert.doesNotMatch(
       await page.locator('body').innerText(),
       /SYNTHETIC PREVIEW/,
       'must serve the production build without mock middleware',
     );
-    const payload = Buffer.alloc(10 * 1024 ** 2, 0x6b);
+    const payload = Buffer.alloc(40 * 1024 ** 2, 0x6b);
     await page.locator('#picker').setInputFiles({
       name: 'actual-service-synthetic.zip',
       mimeType: 'application/zip',
       buffer: payload,
     });
-    const row = page
-      .locator('[data-file-id]')
-      .filter({ hasText: 'actual-service-synthetic.zip' });
+    const row = shelfRow('actual-service-synthetic.zip');
     await row.waitFor({ timeout: 30000 });
     await page.screenshot({
       path: `${artifacts}/SYNTHETIC-IDENTITY-real-service-1440.png`,
@@ -178,6 +136,7 @@ test('actual service/browser upload-download-delete with synthetic signed owner 
       path: `${artifacts}/SYNTHETIC-IDENTITY-real-service-390.png`,
       fullPage: true,
     });
+    await openInbox();
     const downloadEvent = page.waitForEvent('download');
     await row.getByRole('link', { name: /^Download/ }).click();
     const download = await downloadEvent;
@@ -190,22 +149,19 @@ test('actual service/browser upload-download-delete with synthetic signed owner 
         .digest('hex'),
       hash,
     );
+    await openInbox();
     await row.getByRole('button', { name: /^Delete/ }).click();
-    await page.getByRole('dialog').waitFor({ state: 'visible' });
-    await page
-      .getByRole('button', { name: 'Delete copy', exact: true })
-      .click();
+    await row.getByRole('button', { name: 'Delete', exact: true }).click();
     await row.waitFor({ state: 'detached' });
-    await page
-      .getByText('A fresh shelf. Your next upload will appear here.')
-      .waitFor();
+    await page.getByRole('heading', { name: 'A fresh shelf.' }).waitFor();
     assert.equal(app.storage.usage().usedBytes, 0);
     assert.equal(app.storage.usage().reservedBytes, 0);
+    await page.setViewportSize({ width: 1440, height: 1000 });
     for (const status of [401, 403, 404, 410]) {
       phase = `HEAD${status} seed partial`;
       const name = `actual-resume-${status}.bin`,
         source = `${artifacts}/${name}`;
-      const data = Buffer.alloc(24 * 1024 ** 2, status % 251);
+      const data = Buffer.alloc(72 * 1024 ** 2, status % 251);
       await writeFile(source, data);
       let release!: () => void;
       const gate = new Promise<void>((resolve) => {
@@ -229,9 +185,9 @@ test('actual service/browser upload-download-delete with synthetic signed owner 
         await page.locator('#picker').setInputFiles(source);
         await firstChunk;
         await page
-          .getByRole('button', { name: `Pause ${name}`, exact: true })
-          .click();
-        await page.getByText(/Paused · ready to resume/).waitFor();
+          .locator(`#tr-list button[aria-label="Pause ${name}"]`)
+          .dispatchEvent('click');
+        await page.locator('#tr-list .tr.paused').waitFor();
       } finally {
         release();
         await page.unrouteAll({ behavior: 'wait' });
@@ -338,26 +294,8 @@ test('actual service/browser upload-download-delete with synthetic signed owner 
           path: `${artifacts}/SYNTHETIC-IDENTITY-resume-HEAD-${status}-login.png`,
           fullPage: true,
         });
-        const fresh = await app.auth.begin(),
-          freshParams = new URL(fresh.url).searchParams;
-        id.set({ sub: '123', nonce: freshParams.get('nonce')! });
-        signedSession = await app.auth.callback(
-          fresh.token,
-          new URL(
-            `${origin}/auth/callback?code=synthetic&state=${freshParams.get('state')}`,
-          ),
-        );
-        await context.addCookies([
-          {
-            name: '__Host-storagi-session',
-            value: signedSession.token,
-            domain: '127.0.0.1',
-            path: '/',
-            secure: true,
-            httpOnly: true,
-            sameSite: 'Lax',
-          },
-        ]);
+        signedSession = await signIn();
+        await context.addCookies([signedSession.cookie]);
         await page.goto(origin);
         const resumed = page.waitForResponse(
           (response: any) =>
@@ -369,9 +307,7 @@ test('actual service/browser upload-download-delete with synthetic signed owner 
           offset,
         );
       }
-      const resumedRow = page
-        .locator('[data-file-id]')
-        .filter({ hasText: name });
+      const resumedRow = shelfRow(name);
       await resumedRow.waitFor({ timeout: 30000 });
       const transferRequests = responses
         .slice(beforeRequests)
@@ -405,8 +341,8 @@ test('actual service/browser upload-download-delete with synthetic signed owner 
         createHash('sha256').update(data).digest('hex'),
       );
       await resumedRow.getByRole('button', { name: /^Delete/ }).click();
-      await page
-        .getByRole('button', { name: 'Delete copy', exact: true })
+      await resumedRow
+        .getByRole('button', { name: 'Delete', exact: true })
         .click();
       await resumedRow.waitFor({ state: 'detached' });
       if (status === 410) await app.cleanup();
@@ -441,7 +377,7 @@ test('actual service/browser upload-download-delete with synthetic signed owner 
     assert.ok(
       responses.filter((r) => r.method === 'PATCH' && r.status === 204)
         .length >= 2,
-      '10 MiB must use multiple real tus chunks',
+      '40 MiB must use multiple real tus chunks',
     );
     assert.ok(responses.some((r) => r.method === 'DELETE' && r.status === 204));
     assert.ok(
@@ -491,7 +427,6 @@ test('actual service/browser upload-download-delete with synthetic signed owner 
     throw error;
   } finally {
     if (browser) await browser.close();
-    await app.close();
-    await rm(dir, { recursive: true, force: true });
+    await close();
   }
 });

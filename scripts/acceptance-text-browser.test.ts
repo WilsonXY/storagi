@@ -1,50 +1,24 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { once } from 'node:events';
-import { createServer } from 'node:net';
-import { mkdtemp, mkdir, rm, writeFile } from 'node:fs/promises';
+import { mkdir, writeFile } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { createApp } from '../server/src/app.js';
-import { identity } from '../server/test/helpers.js';
+import { startSyntheticService } from './synthetic-service.js';
 
 test('text moves between two browser devices using the actual authenticated service', async () => {
   const artifacts = path.resolve('artifacts/text-handoff');
-  const temp = path.join(homedir(), '.cache/storagi/tmp');
-  await mkdir(temp, { recursive: true });
   await mkdir(artifacts, { recursive: true });
-  const dir = await mkdtemp(path.join(temp, 'text-browser-'));
-  const probe = createServer().listen(0, '127.0.0.1');
-  await once(probe, 'listening');
-  const port = (probe.address() as { port: number }).port;
-  await new Promise<void>((resolve) => probe.close(() => resolve()));
-  const origin = `http://127.0.0.1:${port}`;
-  const id = await identity();
   let now = Date.now();
-  const app = await createApp(
-    {
-      origin,
-      clientId: 'synthetic-client',
-      clientSecret: 'synthetic-secret',
-      ownerSub: '123',
-      dataDir: dir,
-      budgetBytes: 1024 ** 2,
-      diskReserveBytes: 1,
-      port,
-    },
-    {
-      oidc: id.config,
-      now: () => now,
-      freeBytes: () => 1e9,
-      webDir: path.resolve('web/dist'),
-    },
-  );
+  const { app, origin, signIn, close } = await startSyntheticService({
+    budgetBytes: 1024 ** 2,
+    diskReserveBytes: 1,
+    now: () => now,
+    freeBytes: () => 1e9,
+  });
   let browser: any;
   const errors: string[] = [];
   try {
-    app.server.listen(port, '127.0.0.1');
-    await once(app.server, 'listening');
     const { chromium } = await import(
       pathToFileURL(
         process.env.PLAYWRIGHT_MODULE ||
@@ -73,28 +47,8 @@ test('text moves between two browser devices using the actual authenticated serv
       isMobile: true,
       hasTouch: true,
     });
-    for (const context of [desktop, phone]) {
-      const flow = await app.auth.begin();
-      const params = new URL(flow.url).searchParams;
-      id.set({ nonce: params.get('nonce')! });
-      const signed = await app.auth.callback(
-        flow.token,
-        new URL(
-          `${origin}/auth/callback?code=synthetic&state=${params.get('state')}`,
-        ),
-      );
-      await context.addCookies([
-        {
-          name: '__Host-storagi-session',
-          value: signed.token,
-          domain: '127.0.0.1',
-          path: '/',
-          secure: true,
-          httpOnly: true,
-          sameSite: 'Lax',
-        },
-      ]);
-    }
+    for (const context of [desktop, phone])
+      await context.addCookies([(await signIn()).cookie]);
     const navigate = async (page: any, name: string) => {
       const nav = page.locator(
         name === 'settings'
@@ -1552,7 +1506,6 @@ test('text moves between two browser devices using the actual authenticated serv
     );
   } finally {
     await browser?.close();
-    await app.close();
-    await rm(dir, { recursive: true, force: true });
+    await close();
   }
 });

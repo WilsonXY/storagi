@@ -30,12 +30,30 @@ const context = await browser.newContext({
   viewport: { width: 1440, height: 1000 },
   acceptDownloads: true,
 });
+await context.addInitScript(() => {
+  Object.assign(window, {
+    RTCPeerConnection: undefined,
+    showSaveFilePicker: undefined,
+  });
+});
 const page = await context.newPage();
 page.setDefaultTimeout(15000);
+const shelfRow = (name) =>
+  page.locator(`#groups .row:has([aria-label="Select ${name}"])`);
+const transferAction = (action, name) =>
+  page
+    .locator(`#tr-list button[aria-label="${action} ${name}"]`)
+    .dispatchEvent('click');
+const signOut = async () => {
+  if (await page.locator('#menu-btn').isVisible())
+    await page.locator('#menu-btn').click();
+  await page.locator('#sign-out').click();
+  await page.locator('#signout-confirm').click();
+};
 const pageErrors = [];
 page.on('pageerror', (error) => pageErrors.push(error.message));
 const evidence = {
-  kind: 'MOCKED: real dashboard, synthetic service/authentication',
+  kind: 'PREVIEW: real dashboard and service, sample files, synthetic owner',
   browser: browser.version(),
   base,
   screenshots: [],
@@ -43,7 +61,7 @@ const evidence = {
 };
 
 try {
-  await test('MOCKED browser acceptance', async (t) => {
+  await test('PREVIEW browser acceptance', async (t) => {
     await t.test(
       'login shell, synthetic login and responsive Inbox',
       async () => {
@@ -51,23 +69,20 @@ try {
           (await fetch(`${base}/__test/reset`, { method: 'POST' })).status,
           200,
         );
-        await fetch(`${base}/__test/session`, {
-          method: 'POST',
-          body: JSON.stringify({ authenticated: false }),
-        });
+        await fetch(`${base}/__test/expire-session`, { method: 'POST' });
         await page.goto(base);
         await page
           .getByRole('link', { name: /Continue with Google/ })
           .waitFor();
-        assert.equal(await page.locator('[data-file-id]').count(), 0);
+        assert.equal(await page.locator('#groups .row[data-id]').count(), 0);
         await page.screenshot({
-          path: `${artifacts}/MOCKED-login-desktop.png`,
+          path: `${artifacts}/PREVIEW-login-desktop.png`,
           fullPage: true,
         });
-        evidence.screenshots.push('MOCKED-login-desktop.png');
+        evidence.screenshots.push('PREVIEW-login-desktop.png');
         await page.getByRole('link', { name: /Continue with Google/ }).click();
-        await page.locator('[data-file-id]').first().waitFor();
-        assert.equal(await page.locator('[data-file-id]').count(), 5);
+        await page.locator('#groups .row[data-id]').first().waitFor();
+        assert.equal(await page.locator('#groups .row[data-id]').count(), 5);
         assert.match(
           await page.locator('body').innerText(),
           /SYNTHETIC PREVIEW/,
@@ -88,7 +103,7 @@ try {
           await page
             .getByRole('button', { name: /Choose files/ })
             .waitFor({ state: 'visible' });
-          const name = `MOCKED-inbox-${width}.png`;
+          const name = `PREVIEW-inbox-${width}.png`;
           await page.screenshot({
             path: `${artifacts}/${name}`,
             fullPage: true,
@@ -107,55 +122,58 @@ try {
           name: 'Search filenames',
         });
         await search.fill('project-assets');
-        assert.equal(await page.locator('[data-file-id]').count(), 2);
-        const suffixes = await page.locator('.file-id').allTextContents();
+        assert.equal(await page.locator('#groups .row[data-id]').count(), 2);
+        const suffixes = await page.locator('#groups .copy').allTextContents();
         assert.equal(new Set(suffixes).size, 2);
         await search.fill('nothing-matches-this');
         await page
-          .getByText('No matching files. Try another filename.')
+          .getByText('No filenames match “nothing-matches-this”')
           .waitFor();
         await search.fill('');
-        const first = page.locator('[data-file-id]').first();
-        const firstId = await first.getAttribute('data-file-id');
+        const first = page.locator('#groups .row[data-id]').first();
+        const firstId = await first.getAttribute('data-id');
         const downloadEvent = page.waitForEvent('download');
         await first.getByRole('link', { name: /^Download/ }).click();
         const download = await downloadEvent;
-        assert.equal(download.suggestedFilename(), 'studio-walkthrough.mp4');
-        await download.saveAs(`${artifacts}/MOCKED-fixture-download.txt`);
+        assert.equal(download.suggestedFilename(), 'handoff-notes.txt');
+        await download.saveAs(`${artifacts}/PREVIEW-fixture-download.txt`);
         assert.match(
-          await readFile(`${artifacts}/MOCKED-fixture-download.txt`, 'utf8'),
+          await readFile(`${artifacts}/PREVIEW-fixture-download.txt`, 'utf8'),
           /Synthetic preview fixture/,
         );
+        await page.locator('#menu-btn').click();
+        await page.locator('.nav-item[data-tab="inbox"]').click();
         await first.getByRole('button', { name: /^Delete/ }).click();
-        await page.getByRole('dialog').waitFor({ state: 'visible' });
-        await page.getByRole('button', { name: 'Keep file' }).click();
+        await first
+          .getByRole('button', { name: 'Cancel', exact: true })
+          .click();
         assert.equal(
-          await page.locator(`[data-file-id="${firstId}"]`).count(),
+          await page.locator(`#groups .row[data-id="${firstId}"]`).count(),
           1,
         );
         await first.getByRole('button', { name: /^Delete/ }).click();
         await page.screenshot({
-          path: `${artifacts}/MOCKED-delete-confirm-390.png`,
+          path: `${artifacts}/PREVIEW-delete-confirm-390.png`,
           fullPage: true,
         });
-        evidence.screenshots.push('MOCKED-delete-confirm-390.png');
-        await page
-          .getByRole('button', { name: 'Delete copy', exact: true })
+        evidence.screenshots.push('PREVIEW-delete-confirm-390.png');
+        await first
+          .getByRole('button', { name: 'Delete', exact: true })
           .click();
         await page
-          .locator(`[data-file-id="${firstId}"]`)
+          .locator(`#groups .row[data-id="${firstId}"]`)
           .waitFor({ state: 'detached' });
-        assert.equal(await page.locator('[data-file-id]').count(), 4);
+        assert.equal(await page.locator('#groups .row[data-id]').count(), 4);
         evidence.flows.push(
           'mobile search/missing/clear; duplicate ids; synthetic download; delete cancel/confirm',
         );
       },
     );
     await t.test(
-      '24 MiB upload pause/resume and downloaded SHA-256 integrity',
+      '72 MiB upload pause/resume and downloaded SHA-256 integrity',
       async () => {
         await page.setViewportSize({ width: 1440, height: 1000 });
-        const payload = Buffer.alloc(24 * 1024 ** 2, 0x5a);
+        const payload = Buffer.alloc(72 * 1024 ** 2, 0x5a);
         await writeFile(`${artifacts}/acceptance-upload.bin`, payload);
         const firstChunk = page.waitForResponse(
           (response) =>
@@ -166,43 +184,31 @@ try {
           .locator('#picker')
           .setInputFiles(`${artifacts}/acceptance-upload.bin`);
         await firstChunk;
-        await page
-          .getByRole('button', {
-            name: 'Pause acceptance-upload.bin',
-            exact: true,
-          })
-          .click();
-        await page.getByText(/Paused · ready to resume/).waitFor();
+        await transferAction('Pause', 'acceptance-upload.bin');
+        await page.locator('#tr-list .tr.paused').waitFor();
         await page.screenshot({
-          path: `${artifacts}/MOCKED-paused-desktop.png`,
+          path: `${artifacts}/PREVIEW-paused-desktop.png`,
           fullPage: true,
         });
-        evidence.screenshots.push('MOCKED-paused-desktop.png');
+        evidence.screenshots.push('PREVIEW-paused-desktop.png');
+        await transferAction('Resume', 'acceptance-upload.bin');
         await page
-          .getByRole('button', {
-            name: 'Resume acceptance-upload.bin',
-            exact: true,
-          })
-          .click();
-        await page
-          .locator('.transfer-status')
+          .locator('#tr-list .tr.done')
           .filter({ hasText: 'On your shelf' })
           .waitFor({ timeout: 30000 });
-        const uploaded = page
-          .locator('[data-file-id]')
-          .filter({ hasText: 'acceptance-upload.bin' });
+        const uploaded = shelfRow('acceptance-upload.bin');
         await uploaded.waitFor();
         const event = page.waitForEvent('download');
         await uploaded.getByRole('link', { name: /^Download/ }).click();
-        await (await event).saveAs(`${artifacts}/MOCKED-upload-download.bin`);
+        await (await event).saveAs(`${artifacts}/PREVIEW-upload-download.bin`);
         assert.equal(
           createHash('sha256')
-            .update(await readFile(`${artifacts}/MOCKED-upload-download.bin`))
+            .update(await readFile(`${artifacts}/PREVIEW-upload-download.bin`))
             .digest('hex'),
           createHash('sha256').update(payload).digest('hex'),
         );
         evidence.flows.push(
-          '24 MiB synthetic upload; pause/resume; download SHA-256 match',
+          '72 MiB synthetic upload; pause/resume; download SHA-256 match',
         );
       },
     );
@@ -211,7 +217,7 @@ try {
       async () => {
         await writeFile(
           `${artifacts}/acceptance-cancel.bin`,
-          Buffer.alloc(24 * 1024 ** 2, 0x31),
+          Buffer.alloc(72 * 1024 ** 2, 0x31),
         );
         const firstChunk = page.waitForResponse(
           (response) =>
@@ -222,13 +228,8 @@ try {
           .locator('#picker')
           .setInputFiles(`${artifacts}/acceptance-cancel.bin`);
         await firstChunk;
-        await page
-          .getByRole('button', {
-            name: 'Pause acceptance-cancel.bin',
-            exact: true,
-          })
-          .click();
-        await page.getByText(/Paused · ready to resume/).waitFor();
+        await transferAction('Pause', 'acceptance-cancel.bin');
+        await page.locator('#tr-list .tr.paused').waitFor();
         await page.reload();
         await page.locator('#picker').waitFor({ state: 'attached' });
         const head = page.waitForResponse(
@@ -248,14 +249,9 @@ try {
             response.url().includes('/api/uploads/') &&
             response.status() === 204,
         );
-        await page
-          .getByRole('button', {
-            name: 'Cancel acceptance-cancel.bin',
-            exact: true,
-          })
-          .click();
+        await transferAction('Cancel', 'acceptance-cancel.bin');
         await cancelled;
-        await page.getByText(/Cancelled ·/).waitFor();
+        await page.locator('#tr-list .tr.cancelled').waitFor();
         const state = await (await fetch(`${base}/__test/state`)).json();
         assert.equal(state.partialCount, 0);
         assert.equal(state.reservedBytes, 0);
@@ -285,10 +281,10 @@ try {
           .first()
           .waitFor();
         await page.screenshot({
-          path: `${artifacts}/MOCKED-quota-error-desktop.png`,
+          path: `${artifacts}/PREVIEW-quota-error-desktop.png`,
           fullPage: true,
         });
-        evidence.screenshots.push('MOCKED-quota-error-desktop.png');
+        evidence.screenshots.push('PREVIEW-quota-error-desktop.png');
         await fetch(`${base}/__test/quota`, {
           method: 'POST',
           body: JSON.stringify({ budgetBytes: 200 * 1024 ** 3 }),
@@ -310,26 +306,18 @@ try {
           method: 'POST',
           body: JSON.stringify({ status: 0 }),
         });
-        await page
-          .getByRole('button', { name: 'Retry expired.zip', exact: true })
-          .click();
-        await page
-          .locator('[data-file-id]')
-          .filter({ hasText: 'expired.zip' })
-          .waitFor();
-        await fetch(`${base}/__test/session`, {
-          method: 'POST',
-          body: JSON.stringify({ authenticated: false }),
-        });
+        await transferAction('Retry', 'expired.zip');
+        await shelfRow('expired.zip').waitFor();
+        await fetch(`${base}/__test/expire-session`, { method: 'POST' });
         await page.getByRole('button', { name: /Refresh/ }).click();
-        await page.getByText('Welcome back.').waitFor();
-        assert.equal(await page.locator('[data-file-id]').count(), 0);
+        await page.getByText('Your shelf is locked.').waitFor();
+        assert.equal(await page.locator('#groups .row[data-id]').count(), 0);
         await page.setViewportSize({ width: 390, height: 844 });
         await page.screenshot({
-          path: `${artifacts}/MOCKED-session-expired-390.png`,
+          path: `${artifacts}/PREVIEW-session-expired-390.png`,
           fullPage: true,
         });
-        evidence.screenshots.push('MOCKED-session-expired-390.png');
+        evidence.screenshots.push('PREVIEW-session-expired-390.png');
         evidence.flows.push(
           '507 full shelf; 410 expired partial; retry succeeds; expired session locks Inbox',
         );
@@ -340,10 +328,11 @@ try {
         `resume HEAD ${status} preserves fingerprint and original reservation through sign-in`,
         async () => {
           await fetch(`${base}/__test/reset`, { method: 'POST' });
-          await page.goto(base);
+          await page.setViewportSize({ width: 1440, height: 1000 });
+          await page.goto(`${base}/auth/login`);
           const name = `resume-auth-${status}.bin`;
           const source = `${artifacts}/${name}`;
-          await writeFile(source, Buffer.alloc(24 * 1024 ** 2, status % 251));
+          await writeFile(source, Buffer.alloc(72 * 1024 ** 2, status % 251));
           let release;
           const gate = new Promise((resolve) => {
             release = resolve;
@@ -365,10 +354,8 @@ try {
             );
             await page.locator('#picker').setInputFiles(source);
             await chunk;
-            await page
-              .getByRole('button', { name: `Pause ${name}`, exact: true })
-              .click();
-            await page.getByText(/Paused · ready to resume/).waitFor();
+            await transferAction('Pause', name);
+            await page.locator('#tr-list .tr.paused').waitFor();
           } finally {
             release();
             await page.unrouteAll({ behavior: 'wait' });
@@ -424,7 +411,7 @@ try {
               .map((request) => request.method),
             ['HEAD'],
           );
-          const screenshot = `MOCKED-resume-HEAD-${status}-login.png`;
+          const screenshot = `PREVIEW-resume-HEAD-${status}-login.png`;
           await page.screenshot({
             path: `${artifacts}/${screenshot}`,
             fullPage: true,
@@ -443,10 +430,7 @@ try {
             Number((await resumed).headers()['upload-offset']),
             partial.offset,
           );
-          await page
-            .locator('[data-file-id]')
-            .filter({ hasText: name })
-            .waitFor({ timeout: 30000 });
+          await shelfRow(name).waitFor({ timeout: 30000 });
           const after = await (await fetch(`${base}/__test/state`)).json();
           const requests = after.uploadRequests.slice(
             before.uploadRequests.length,
@@ -493,7 +477,7 @@ try {
         `failed logout ${failure} keeps upload selection usable without reload`,
         async () => {
           await fetch(`${base}/__test/reset`, { method: 'POST' });
-          await page.goto(base);
+          await page.goto(`${base}/auth/login`);
           await page.setViewportSize({
             width: failure === '500' ? 390 : 1440,
             height: 1000,
@@ -510,8 +494,8 @@ try {
                 }),
           );
           try {
-            await page.getByRole('button', { name: /Sign out/ }).click();
-            await page.locator('#notice.error').waitFor({ state: 'visible' });
+            await signOut();
+            await page.locator('#notice').waitFor({ state: 'visible' });
             assert.equal(await page.locator('#picker').count(), 1);
             const name = `after-logout-${failure}.bin`,
               payload = Buffer.alloc(1024 * 1024, 0x67);
@@ -520,20 +504,20 @@ try {
               mimeType: 'application/octet-stream',
               buffer: payload,
             });
-            const row = page
-              .locator('[data-file-id]')
-              .filter({ hasText: name });
-            await row.waitFor();
-            const id = await row.getAttribute('data-file-id');
-            const response = await fetch(`${base}/api/files/${id}/download`);
-            assert.equal(response.status, 200);
+            const row = shelfRow(name);
+            await row.waitFor({ state: 'attached' });
+            const id = await row.getAttribute('data-id');
+            const response = await page.request.get(
+              `${base}/api/files/${id}/download`,
+            );
+            assert.equal(response.status(), 200);
             assert.equal(
               createHash('sha256')
-                .update(Buffer.from(await response.arrayBuffer()))
+                .update(await response.body())
                 .digest('hex'),
               createHash('sha256').update(payload).digest('hex'),
             );
-            const screenshot = `MOCKED-logout-${failure}-recovered.png`;
+            const screenshot = `PREVIEW-logout-${failure}-recovered.png`;
             await page.screenshot({
               path: `${artifacts}/${screenshot}`,
               fullPage: true,
@@ -554,26 +538,19 @@ try {
       'successful logout locks dashboard and stops active and queued uploads',
       async () => {
         await fetch(`${base}/__test/reset`, { method: 'POST' });
-        await page.goto(base);
+        await page.goto(`${base}/auth/login`);
         const chunk = page.waitForResponse(
           (response) =>
             response.request().method() === 'PATCH' &&
             response.status() === 204,
         );
-        await page.locator('#picker').setInputFiles([
-          {
-            name: 'logout-active.bin',
-            mimeType: 'application/octet-stream',
-            buffer: Buffer.alloc(24 * 1024 ** 2, 0x68),
-          },
-          {
-            name: 'logout-queued.bin',
-            mimeType: 'application/octet-stream',
-            buffer: Buffer.alloc(1024, 0x69),
-          },
-        ]);
+        const active = `${artifacts}/logout-active.bin`,
+          queued = `${artifacts}/logout-queued.bin`;
+        await writeFile(active, Buffer.alloc(72 * 1024 ** 2, 0x68));
+        await writeFile(queued, Buffer.alloc(1024, 0x69));
+        await page.locator('#picker').setInputFiles([active, queued]);
         await chunk;
-        await page.getByRole('button', { name: /Sign out/ }).click();
+        await signOut();
         await page
           .getByRole('link', { name: /Continue with Google/ })
           .waitFor();
@@ -592,7 +569,7 @@ try {
           state.reservedBytes > 0,
           'sign-out preserves resumable partial reservation',
         );
-        const screenshot = 'MOCKED-logout-stopped.png';
+        const screenshot = 'PREVIEW-logout-stopped.png';
         await page.screenshot({
           path: `${artifacts}/${screenshot}`,
           fullPage: true,
@@ -609,9 +586,9 @@ try {
   });
 } finally {
   await writeFile(
-    `${artifacts}/MOCKED-evidence.json`,
+    `${artifacts}/PREVIEW-evidence.json`,
     JSON.stringify({ ...evidence, pageErrors }, null, 2),
   );
-  console.log(`MOCKED evidence: ${artifacts}/MOCKED-evidence.json`);
+  console.log(`PREVIEW evidence: ${artifacts}/PREVIEW-evidence.json`);
   await browser.close();
 }

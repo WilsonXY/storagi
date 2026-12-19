@@ -26,6 +26,7 @@ test('single production entry splits heavy non-boot chunks and emits manifest, b
   expect(lazy.length).toBeGreaterThanOrEqual(2);
   const entryCode = entries[0].type === 'chunk' ? entries[0].code : '';
   expect(entryCode).not.toContain('ATI0NTQ0NDQy');
+  expect(JSON.stringify(outputs)).not.toMatch(/SYNTHETIC PREVIEW|__test/);
   expect(entryCode).not.toContain('tus-js-client');
   expect(entryCode).not.toContain('Upload-Concat');
   expect(

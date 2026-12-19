@@ -1,62 +1,29 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { once } from 'node:events';
-import { createServer } from 'node:net';
-import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { mkdir, writeFile } from 'node:fs/promises';
 import { randomUUID } from 'node:crypto';
-import { homedir, tmpdir } from 'node:os';
+import { homedir } from 'node:os';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { createApp } from '../server/src/app.js';
-import { identity } from '../server/test/helpers.js';
 import { DAY } from '../server/src/storage.js';
+import { startSyntheticService } from './synthetic-service.js';
 
 test('shared file/Text retention uses one Settings policy, atomic saves and native confirmation across devices', async () => {
   const artifacts = path.resolve(
     process.env.STORAGI_ARTIFACT_DIR || 'artifacts/retention',
   );
   await mkdir(artifacts, { recursive: true });
-  const dir = await mkdtemp(path.join(tmpdir(), 'retention-browser-'));
-  const probe = createServer().listen(0, '127.0.0.1');
-  await once(probe, 'listening');
-  const port = (probe.address() as { port: number }).port;
-  await new Promise<void>((resolve) => probe.close(() => resolve()));
-  const origin = `http://127.0.0.1:${port}`;
-  const id = await identity();
   let now = Date.now();
-  const app = await createApp(
-    {
-      origin,
-      port,
-      dataDir: dir,
-      clientId: 'synthetic-client',
-      clientSecret: 'synthetic-secret',
-      ownerSub: '123',
-      budgetBytes: 1000,
-      diskReserveBytes: 1,
-    },
-    {
-      oidc: id.config,
-      now: () => now,
-      freeBytes: () => 1e9,
-      webDir: path.resolve('web/dist'),
-    },
-  );
+  const { app, origin, signIn, close } = await startSyntheticService({
+    budgetBytes: 1000,
+    diskReserveBytes: 1,
+    now: () => now,
+    freeBytes: () => 1e9,
+  });
   let browser: any;
   const errors: string[] = [],
     saves: { status: number; body: unknown }[] = [];
   try {
-    app.server.listen(port, '127.0.0.1');
-    await once(app.server, 'listening');
-    const flow = await app.auth.begin();
-    const params = new URL(flow.url).searchParams;
-    id.set({ sub: '123', nonce: params.get('nonce')! });
-    const signed = await app.auth.callback(
-      flow.token,
-      new URL(
-        `${origin}/auth/callback?code=synthetic&state=${params.get('state')}`,
-      ),
-    );
     const { chromium } = await import(
       pathToFileURL(
         process.env.PLAYWRIGHT_MODULE ||
@@ -73,15 +40,7 @@ test('shared file/Text retention uses one Settings policy, atomic saves and nati
     const context = await browser.newContext({
       viewport: { width: 1440, height: 1000 },
     });
-    const cookie = {
-      name: '__Host-storagi-session',
-      value: signed.token,
-      domain: '127.0.0.1',
-      path: '/',
-      secure: true,
-      httpOnly: true,
-      sameSite: 'Lax',
-    };
+    const { cookie } = await signIn();
     await context.addCookies([cookie]);
     const markSyntheticProof = () =>
       document.addEventListener('DOMContentLoaded', () => {
@@ -773,7 +732,6 @@ test('shared file/Text retention uses one Settings policy, atomic saves and nati
     );
   } finally {
     await browser?.close();
-    await app.close();
-    await rm(dir, { recursive: true, force: true });
+    await close();
   }
 });
