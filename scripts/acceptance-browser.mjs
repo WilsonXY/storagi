@@ -44,6 +44,12 @@ const transferAction = (action, name) =>
   page
     .locator(`#tr-list button[aria-label="${action} ${name}"]`)
     .dispatchEvent('click');
+const clickTransfer = async (action, name) => {
+  await page.locator('#tr-list .tr').filter({ hasText: name }).hover();
+  await page
+    .getByRole('button', { name: `${action} ${name}`, exact: true })
+    .click();
+};
 const signOut = async () => {
   if (await page.locator('#menu-btn').isVisible())
     await page.locator('#menu-btn').click();
@@ -191,7 +197,7 @@ try {
           fullPage: true,
         });
         evidence.screenshots.push('PREVIEW-paused-desktop.png');
-        await transferAction('Resume', 'acceptance-upload.bin');
+        await clickTransfer('Resume', 'acceptance-upload.bin');
         await page
           .locator('#tr-list .tr.done')
           .filter({ hasText: 'On your shelf' })
@@ -306,7 +312,7 @@ try {
           method: 'POST',
           body: JSON.stringify({ status: 0 }),
         });
-        await transferAction('Retry', 'expired.zip');
+        await clickTransfer('Retry', 'expired.zip');
         await shelfRow('expired.zip').waitFor();
         await fetch(`${base}/__test/expire-session`, { method: 'POST' });
         await page.getByRole('button', { name: /Refresh/ }).click();
@@ -495,7 +501,14 @@ try {
           );
           try {
             await signOut();
-            await page.locator('#notice').waitFor({ state: 'visible' });
+            await page
+              .locator('#notice')
+              .getByText(
+                failure === 'network'
+                  ? 'Failed to fetch'
+                  : 'Synthetic logout unavailable.',
+              )
+              .waitFor();
             assert.equal(await page.locator('#picker').count(), 1);
             const name = `after-logout-${failure}.bin`,
               payload = Buffer.alloc(1024 * 1024, 0x67);

@@ -24,6 +24,7 @@
 - `web/tests/preview.test.ts` (new): sign-in, Inbox, Text, Settings, agents, every control and loopback binding. It runs in `npm test`, so CI now covers the demo.
 - `web/tests/font-build.test.ts`: the production build contains no banner text or test control path.
 - `scripts/acceptance-browser.mjs` and `scripts/acceptance-service-browser.test.ts`: updated for the current dashboard (below).
+- `server/test/helpers.ts`: the test identity also accepts its nonce inside the synthetic code, so overlapping sign-ins work.
 - `web/README.md`, `docs/verification.md`, `docs/setup.md`.
 
 ## Verification
@@ -31,16 +32,16 @@
 Run through `remote-run.sh` on the cloud box:
 
 - `tests/preview.test.ts` was first run against the old fake and failed on the missing Text and Settings routes; it passes now.
-- `npm run check`: exit 0 (comments 8, server 97, web 262, CLI 19, HTTP acceptance 11, deploy 155, type checks, builds).
+- `npm run check`: exit 0 (comments 8, server 97, web 264, CLI 19, HTTP acceptance 11, deploy 155, type checks, builds).
 - `acceptance-browser.mjs` 10/10 flows, `acceptance-transfer-panel.mjs`, `acceptance-service-browser.test.ts`, `acceptance-retention-browser.test.ts` and `acceptance-text-browser.test.ts` pass in Chromium.
 - Demo walkthrough in Chromium: sign-in, Inbox, image Hover preview, a direct (WebRTC) upload with no PATCH, sending a text, saving 1-day retention with its delete confirmation, and reset at 390 px. No page errors and no request to another host. Sign-in also works in Firefox.
-- Editing `server/src/app.ts` while the demo ran changed its answers without a restart by hand. Ctrl-C left no data folder behind.
+- Editing `server/src/app.ts` while the demo ran changed its answers without a restart by hand. Ctrl-C, SIGTERM and a closed terminal (SIGHUP) leave no data folder behind. `--host` refuses to start.
 
 ## Findings and limitations
 
 - `acceptance-browser.mjs` (0 of 10 flows) and `acceptance-service-browser.test.ts` already failed on `e528b87`. They are not in CI and predate the current dashboard: row and lock-screen markup, inline delete with Undo, the sign-out confirmation, 32 MiB chunks (24 MiB files no longer gave a chunk to pause between) and direct transfers, which skip PATCH. The same flows are covered with updated selectors and 72 MiB files, with WebRTC turned off.
 - Safari was not tried. It may refuse the service's `Secure` cookie over plain HTTP.
-- These browser scripts remain manual, as before.
+- `acceptance-browser.mjs`, `acceptance-transfer-panel.mjs` and `acceptance-service-browser.test.ts` remain manual. CI runs the Text and retention browser tests.
 
 ## Handoff
 

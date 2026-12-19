@@ -22,7 +22,7 @@ npm run setup
 npm run test:preview --prefix web
 ```
 
-Run both from the repository root; the demo needs the `server` and `web` packages installed, but no build. Open `http://127.0.0.1:5174` and choose **Continue with Google**, or open `http://127.0.0.1:5174/auth/login` to go straight to the signed-in shelf. The port is strict and loopback-only; append `-- --port 5192` to use another.
+Run both from the repository root; the demo needs the `server` and `web` packages installed, but no build. Open `http://127.0.0.1:5174` and choose **Continue with Google**, or open `http://127.0.0.1:5174/auth/login` to go straight to the signed-in shelf. The port is strict; append `-- --port 5192` to use another. The demo signs in anyone who opens it, so it refuses to start on any address except `127.0.0.1`.
 
 The dashboard comes from source through Vite. Behind it is the real service from `server/src`, so every route (Inbox, Text, Settings, Hover previews, agents, direct transfers) behaves as it does in production, and a new server feature appears without touching the demo. Editing a server file restarts the demo with fresh samples. Only these parts are synthetic:
 

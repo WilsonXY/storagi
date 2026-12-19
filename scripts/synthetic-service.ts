@@ -19,7 +19,7 @@ import { identity } from '../server/test/helpers.js';
 const GiB = 1024 ** 3,
   MiB = 1024 ** 2;
 
-async function freePort() {
+export async function freePort() {
   const probe = createServer().listen(0, '127.0.0.1');
   await once(probe, 'listening');
   const { port } = probe.address() as AddressInfo;
@@ -71,8 +71,8 @@ export async function startSyntheticService({
   app.auth.begin = async () => {
     const flow = await begin();
     const asked = new URL(flow.url).searchParams;
-    google.set({ nonce: asked.get('nonce')! });
-    const url = new URL('/auth/callback?code=synthetic', origin);
+    const url = new URL('/auth/callback', origin);
+    url.searchParams.set('code', `nonce:${asked.get('nonce')}`);
     url.searchParams.set('state', asked.get('state')!);
     return { ...flow, url: url.href };
   };

@@ -1,10 +1,9 @@
 // @vitest-environment node
 import { afterAll, beforeAll, expect, test } from 'vitest';
 import { createServer, type ViteDevServer } from 'vite';
-import { once } from 'node:events';
-import { createServer as createProbe } from 'node:net';
 import type { AddressInfo } from 'node:net';
 import { fileURLToPath } from 'node:url';
+import { freePort } from '../../scripts/synthetic-service';
 
 let server: ViteDevServer;
 let base: string;
@@ -59,21 +58,19 @@ const create = (size = 10) =>
     },
   });
 
+const options = (port: number, host?: boolean) => ({
+  root: fileURLToPath(new URL('..', import.meta.url)),
+  configFile: fileURLToPath(
+    new URL('./vite.preview.config.ts', import.meta.url),
+  ),
+  logLevel: 'silent' as const,
+  server: { port, strictPort: true, ...(host ? { host } : {}) },
+});
+
 beforeAll(async () => {
-  const probe = createProbe().listen(0, '127.0.0.1');
-  await once(probe, 'listening');
-  const { port } = probe.address() as AddressInfo;
-  probe.close();
-  await once(probe, 'close');
+  const port = await freePort();
   base = `http://127.0.0.1:${port}`;
-  server = await createServer({
-    root: fileURLToPath(new URL('..', import.meta.url)),
-    configFile: fileURLToPath(
-      new URL('./vite.preview.config.ts', import.meta.url),
-    ),
-    logLevel: 'silent',
-    server: { port, strictPort: true },
-  });
+  server = await createServer(options(port));
   await server.listen();
 });
 afterAll(() => server.close());
@@ -94,6 +91,32 @@ test('serves the labelled dashboard on loopback and needs a sign-in, which compl
     redirect: 'manual',
   });
   expect(moved.headers.get('location')).toBe(`${base}/`);
+  const offSite = await fetch(
+    `${base.replace('127.0.0.1', 'localhost')}//evil.example/x`,
+    { redirect: 'manual' },
+  );
+  expect(offSite.headers.get('location')).toBe(`${base}//evil.example/x`);
+});
+
+test('refuses to listen beyond loopback', async () => {
+  await expect(createServer(options(await freePort(), true))).rejects.toThrow(
+    'loopback',
+  );
+});
+
+test('overlapping sign-ins both succeed', async () => {
+  const visit = async (path: string, cookie = '') =>
+    fetch(new URL(path, base), { redirect: 'manual', headers: { cookie } });
+  const logins = [await visit('/auth/login'), await visit('/auth/login')];
+  const done = await Promise.all(
+    logins.map((login) =>
+      visit(
+        login.headers.get('location')!,
+        login.headers.getSetCookie()[0].split(';')[0],
+      ),
+    ),
+  );
+  expect(done.map((response) => response.status)).toEqual([302, 302]);
 });
 
 test('runs Inbox, Text, Settings and agents on the real service', async () => {

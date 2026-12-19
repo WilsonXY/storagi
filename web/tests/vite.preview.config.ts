@@ -96,7 +96,7 @@ async function createPreview(port: number) {
     response: ServerResponse,
     next: () => void,
   ) {
-    const url = new URL(request.url ?? '/', origin),
+    const url = new URL(origin + (request.url ?? '/')),
       method = request.method ?? 'GET';
     if (request.headers.host !== url.host) {
       response.writeHead(302, { Location: url.href });
@@ -139,9 +139,12 @@ const preview: Plugin = {
       '<body><div class="synthetic-banner">SYNTHETIC PREVIEW · Real service with sample files · No real Google authentication</div>',
     ),
   async configureServer(server) {
+    if (server.config.server.host !== '127.0.0.1')
+      throw new Error('The demo signs anyone in, so it only runs on loopback.');
     const { handle, close } = await createPreview(server.config.server.port);
     server.httpServer?.once('close', () => void close());
-    process.once('SIGINT', () => process.exit(130));
+    for (const signal of ['SIGINT', 'SIGHUP'])
+      process.once(signal, () => process.exit(1));
     server.middlewares.use((request, response, next) => {
       void handle(request, response, next).catch(next);
     });
