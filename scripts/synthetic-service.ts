@@ -47,7 +47,13 @@ export async function startSyntheticService({
   await mkdir(parent, { recursive: true });
   const dataDir = await mkdtemp(path.join(parent, 'synthetic-service-'));
   const erase = () => rmSync(dataDir, { recursive: true, force: true });
+  const signals = ['SIGINT', 'SIGTERM', 'SIGHUP'] as const;
+  const stop = (signal: NodeJS.Signals) => {
+    erase();
+    process.kill(process.pid, signal);
+  };
   process.once('exit', erase);
+  for (const signal of signals) process.once(signal, stop);
   const google = await identity();
   google.set({ name: 'Synthetic Owner', picture: null });
   const app = await createApp(
@@ -99,6 +105,7 @@ export async function startSyntheticService({
     } finally {
       erase();
       process.off('exit', erase);
+      for (const signal of signals) process.off(signal, stop);
     }
   }
   return { app, origin, signIn, close };

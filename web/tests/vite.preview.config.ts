@@ -14,10 +14,10 @@ function send(response: ServerResponse, status: number, value: unknown) {
   response.end(JSON.stringify(value));
 }
 
-function delayResponse(response: ServerResponse) {
+function delayResponse(response: ServerResponse, stillValid: () => boolean) {
   const end = response.end.bind(response) as (body?: unknown) => ServerResponse;
   response.end = (body?: unknown) => {
-    setTimeout(() => end(body), 600);
+    setTimeout(() => (stillValid() ? end(body) : response.destroy()), 600);
     return response;
   };
 }
@@ -50,7 +50,13 @@ async function createPreview(port: number) {
         .map(async ({ id, size }) => ({
           id,
           size,
-          offset: (await stat(path.join(storage.filesDir, id))).size,
+          offset: await stat(path.join(storage.filesDir, id)).then(
+            (file) => file.size,
+            (error: NodeJS.ErrnoException) => {
+              if (error.code === 'ENOENT') return 0;
+              throw error;
+            },
+          ),
         })),
     );
     return {
@@ -69,6 +75,10 @@ async function createPreview(port: number) {
     request: IncomingMessage,
     response: ServerResponse,
   ) {
+    if (name !== 'state' && request.method !== 'POST')
+      return send(response, 405, { error: 'Use POST.' });
+    if ((request.headers.origin ?? origin) !== origin)
+      return send(response, 403, { error: 'Test controls are same-origin.' });
     const body = (
       Number(request.headers['content-length']) ? await json(request) : {}
     ) as Record<string, never>;
@@ -123,7 +133,10 @@ async function createPreview(port: number) {
         else request.headers.origin = 'https://hostile.example';
         controls.resumeAuth = 0;
       }
-      if (method === 'PATCH') delayResponse(response);
+      if (method === 'PATCH') {
+        const service = running;
+        delayResponse(response, () => service === running);
+      }
     }
     (await running).app.server.emit('request', request, response);
   }
@@ -142,14 +155,7 @@ const preview: Plugin = {
     if (server.config.server.host !== '127.0.0.1')
       throw new Error('The demo signs anyone in, so it only runs on loopback.');
     const { handle, close } = await createPreview(server.config.server.port);
-    const stop = (_signal: string, number: number) =>
-      process.exit(128 + number);
-    const signals = ['SIGINT', 'SIGHUP'];
-    for (const signal of signals) process.once(signal, stop);
-    server.httpServer?.once('close', () => {
-      for (const signal of signals) process.off(signal, stop);
-      void close();
-    });
+    server.httpServer?.once('close', () => void close());
     server.middlewares.use((request, response, next) => {
       void handle(request, response, next).catch(next);
     });

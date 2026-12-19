@@ -1,12 +1,12 @@
 # Storagi dashboard
 
-Plain TypeScript, Vite and tus-js-client. Node 22+.
+Plain TypeScript, Vite and tus-js-client. Node 22+. From the repository root (the tests start the real service, so they need the `server` packages too):
 
 ```sh
-npm ci
-npm test
-npm run typecheck
-npm run build
+npm run setup
+npm test --prefix web
+npm run typecheck --prefix web
+npm run build --prefix web
 ```
 
 The service serves `dist/` on its own origin with tiered HTTP caching, `ETag`/`304`, and static Brotli/Gzip compression. Production fetches `/api/session` (which includes the initial `shelf` listing when authenticated, falling back to `/api/files` when absent) and lazily loads `KoiMark` and `tus-js-client` only when needed. All service requests use same-origin cookies. `src/request.ts` holds the rules for talking to the service: every method except GET, HEAD and OPTIONS carries the session CSRF token, 401/403 shows sign-in, and no answer or a 5xx other than 507 shows Offline. The dashboard, Text and Agents call through it; tus uploads use the same CSRF, expiry and offline rules. `src/deferred-delete.ts` holds the Inbox's and Text's delete lifecycle (Confirm, then Deleted with Undo for the four-second grace, then Deleting): it sends the DELETEs when the grace ends or the page closes, never twice for one item, and counts a 404 or 410 as deleted. `src/retention-setting.ts` holds the Settings retention picker and its save, including the confirmation when a shorter policy would delete items; `src/hover-preview.ts` holds the Hover preview of Inbox rows. Response types and shared constants come from the server's `../server/src/contract.ts`, which Vite bundles (the dev servers allow that one file outside `web/`). There are no production mock/auth settings.
@@ -27,7 +27,7 @@ Run both from the repository root; the demo needs the `server` and `web` package
 The dashboard comes from source through Vite. Behind it is the real service from `server/src`, so every route (Inbox, Text, Settings, Hover previews, agents, direct transfers) behaves as it does in production, and a new server feature appears without touching the demo. Editing a server file restarts the demo with fresh samples. Only these parts are synthetic:
 
 - **Google.** The service runs its real sign-in, session and CSRF code against a signed test identity, "Synthetic Owner". Nothing contacts Google and the production code has no bypass.
-- **Data.** Five sample files (two share a name, one came from an agent), two texts and two connected agents live in a new folder under `"$HOME/.cache/storagi/tmp"`, which is deleted when the demo stops. The zip samples are sparse: they take almost no disk space and download as mostly zero bytes. Uploads are stored for real until then.
+- **Data.** Five sample files (two share a name, one came from an agent), two texts and two connected agents live in a new folder under `"$HOME/.cache/storagi/tmp"`, which is deleted when the demo stops (a forced kill, `kill -9`, leaves it; delete it by hand). The zip samples are sparse: they take almost no disk space and download as mostly zero bytes. Uploads are stored for real until then.
 - **The page banner** and the test controls below.
 
 [`scripts/synthetic-service.ts`](../scripts/synthetic-service.ts) starts the service; `tests/vite.preview.config.ts` adds the dashboard, banner and controls. Neither is loaded by the production build. `tests/preview.test.ts` checks the sign-in, Inbox, Text, Settings and controls in `npm test`. This is not proof of real Google, HTTPS or deployment behaviour.
@@ -42,10 +42,10 @@ await context.addCookies([(await signIn()).cookie]);
 
 ### Test controls
 
-These exist only in the demo. Each returns the state described under `GET /__test/state`.
+These exist only in the demo. Changing anything needs POST, and requests from another site's page are refused. Each returns the state described under `GET /__test/state`.
 
 - `GET /__test/state`: whether any session is live, space used and reserved, Partial uploads (ID, size, offset) and the upload requests since the last reset, without file contents or credentials.
-- `POST /__test/reset`: start the service again with an empty folder and fresh samples. This signs you out.
+- `POST /__test/reset`: start the service again with an empty folder and fresh samples. This signs you out, and an upload in progress fails instead of reporting success.
 - `POST /__test/expire-session`: end every session. Refresh the page or start a transfer to see the lock screen.
 - `POST /__test/offline`, JSON `{ "offline": true }` (or false): answer every `/api/*` request with 503.
 - `POST /__test/quota`, JSON `{ "budgetBytes": 1 }`: change the Budget. Refresh to see the full-shelf notice; the service refuses uploads with 507.
