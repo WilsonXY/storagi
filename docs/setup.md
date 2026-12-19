@@ -14,7 +14,7 @@ npm run format:check
 npm run check
 ```
 
-The root check runs behavior/security and independent HTTP acceptance tests, deploy-script tests, TypeScript checks and both builds sequentially. There is no separate lint configuration. Tests use temporary synthetic objects and a signed test OIDC provider; they never require owner files or real Google credentials. Browser mock checks are separate and are not proof of real Google login.
+The root check runs behavior/security and independent HTTP acceptance tests, deploy-script tests, TypeScript checks and both builds sequentially. There is no separate lint configuration. Tests use temporary synthetic objects and a signed test OIDC provider; they never require owner files or real Google credentials. The local demo and browser checks are separate and are not proof of real Google login.
 
 See [formatting and staged secret checks](../README.md#formatting-and-secret-checks) for the pinned formatter, verified Gitleaks installation and checks to run before committing. CI also scans full Git history.
 

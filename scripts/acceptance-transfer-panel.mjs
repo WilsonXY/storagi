@@ -25,7 +25,7 @@ const browser = await chromium.launch({
 });
 const errors = [];
 const evidence = {
-  kind: 'Synthetic service; real dashboard and browser; no real Google login',
+  kind: 'Real dashboard, service and browser with sample files; no real Google login',
   browser: browser.version(),
   widths: [],
   flows: [],
@@ -35,6 +35,7 @@ try {
   const context = await browser.newContext({ acceptDownloads: true });
   const page = await context.newPage();
   page.on('pageerror', (error) => errors.push(error.message));
+  await page.goto(`${base}/auth/login`);
   const toggle = page.locator('.top #nav-transfers');
   async function animateToggle() {
     const transitions = await page.evaluate(async () => {
@@ -82,7 +83,7 @@ try {
     assert.equal(await page.locator('.nav [data-tab="transfers"]').count(), 0);
     assert.equal(await toggle.isVisible(), true);
     await page.screenshot({
-      path: `${artifacts}/MOCKED-transfer-closed-${width}.png`,
+      path: `${artifacts}/PREVIEW-transfer-closed-${width}.png`,
       fullPage: true,
     });
     await animateToggle();
@@ -96,7 +97,7 @@ try {
       true,
     );
     await page.screenshot({
-      path: `${artifacts}/MOCKED-transfer-open-${width}.png`,
+      path: `${artifacts}/PREVIEW-transfer-open-${width}.png`,
       fullPage: true,
     });
     await animateToggle();
@@ -157,7 +158,7 @@ try {
       .filter({ hasText: `toolbar-proof-${width}` })
       .waitFor();
     await page.screenshot({
-      path: `${artifacts}/MOCKED-transfer-upload-${width}.png`,
+      path: `${artifacts}/PREVIEW-transfer-upload-${width}.png`,
       fullPage: true,
     });
     await toggle.click();

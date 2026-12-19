@@ -32,10 +32,11 @@ export async function identity() {
   let picture: string | null = 'https://lh3.googleusercontent.com/a/photo';
   config[oidc.customFetch] = async (url, options) => {
     if (String(url).endsWith('/jwks')) return Response.json({ keys: [jwk] });
-    verifier =
-      new URLSearchParams(String(options?.body)).get('code_verifier') || '';
+    const body = new URLSearchParams(String(options?.body));
+    verifier = body.get('code_verifier') || '';
+    const ownNonce = /^nonce:(.+)$/.exec(body.get('code') || '')?.[1];
     let token = await new SignJWT({
-      nonce,
+      nonce: ownNonce ?? nonce,
       name: name ?? undefined,
       picture: picture ?? undefined,
     })
