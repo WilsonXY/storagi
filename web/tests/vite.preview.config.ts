@@ -142,9 +142,14 @@ const preview: Plugin = {
     if (server.config.server.host !== '127.0.0.1')
       throw new Error('The demo signs anyone in, so it only runs on loopback.');
     const { handle, close } = await createPreview(server.config.server.port);
-    server.httpServer?.once('close', () => void close());
-    for (const signal of ['SIGINT', 'SIGHUP'])
-      process.once(signal, () => process.exit(1));
+    const stop = (_signal: string, number: number) =>
+      process.exit(128 + number);
+    const signals = ['SIGINT', 'SIGHUP'];
+    for (const signal of signals) process.once(signal, stop);
+    server.httpServer?.once('close', () => {
+      for (const signal of signals) process.off(signal, stop);
+      void close();
+    });
     server.middlewares.use((request, response, next) => {
       void handle(request, response, next).catch(next);
     });

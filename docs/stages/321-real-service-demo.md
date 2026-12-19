@@ -4,7 +4,7 @@
 - Started / last updated / completed: 2026-12-19 (Asia/Kuala_Lumpur)
 - Coordinator thread: this T3 thread, started by T3 thread `294561df-04e5-4456-82b2-36a25dac4a0d`
 - Agent/task/thread identifiers: the coordinator implemented this single stage itself; independent reviewers are in [stage 322](322-real-service-demo-reviews.md)
-- Provider/model/effort: Claude Code, `claude-opus-5-5` (effort unverified)
+- Provider/model/effort: Claude Code, `claude-opus-5-5` (`effort: medium`, from the session log)
 - Workspace/branch and starting commit: `t3/real-server-preview` at `e528b87`
 - Scope and acceptance criteria: `npm run test:preview` in `web/` must run the real service with a synthetic owner, so it cannot fall behind it. Text, Settings and Inbox work in a browser; browser acceptance scripts pass with equivalent coverage; the hand-written API routes are gone; `web/README.md` matches. No login bypass or test control in production, loopback only, synthetic data only. The startup must be reusable for a separate recordings task, with no recording tooling here.
 
