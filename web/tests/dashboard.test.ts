@@ -2347,6 +2347,22 @@ test('the breadcrumb menu closes on a second press, an outside press or Escape',
   expect(title.textContent).toBe('Inbox');
 });
 
+test('the breadcrumb menu closes when focus moves out of it or the window resizes', async () => {
+  const { button, menu } = await mountCrumb();
+  const search = document.querySelector<HTMLElement>('#search')!;
+  button.focus();
+  button.click();
+  menu.querySelector('a')!.focus();
+  expect(menu.hidden).toBe(false);
+  search.focus();
+  expect(menu.hidden).toBe(true);
+  expect(document.activeElement).toBe(search);
+
+  button.click();
+  window.dispatchEvent(new Event('resize'));
+  expect(menu.hidden).toBe(true);
+});
+
 test('Inbox and Text share one 60 s refresh, hidden-tab pause, return refresh, manual Refresh and offline retry', async () => {
   vi.useFakeTimers();
   history.replaceState(null, '', '#text');

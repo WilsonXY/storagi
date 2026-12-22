@@ -1235,6 +1235,10 @@ export async function createDashboard(
     $('#crumb-btn').setAttribute('aria-expanded', String(open));
   }
   listen($('#crumb-btn'), 'click', () => crumbMenu($('#crumb-menu').hidden));
+  listen($('.crumb'), 'focusout', (e: FocusEvent) => {
+    const next = e.relatedTarget as Element | null;
+    if (next && !next.closest('.crumb')) crumbMenu(false);
+  });
   listen($('#menu-btn'), 'click', () => {
     $('#sheet-slot').append($('#side .nav'), $('#side .side-foot'));
     $('#sheet').hidden = false;
@@ -1405,6 +1409,7 @@ export async function createDashboard(
   panel(false);
   let wide = innerWidth >= 1180;
   listen(window, 'resize', () => {
+    crumbMenu(false);
     if (wide === innerWidth >= 1180) return;
     wide = innerWidth >= 1180;
     if ($('#nav-transfers').getAttribute('aria-expanded') === 'true')
