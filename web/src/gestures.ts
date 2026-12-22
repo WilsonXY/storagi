@@ -209,7 +209,11 @@ export function rowGestures({
           (r) => r.dataset.id === g!.id,
         )!;
         g.swipe = startSwipe(row);
-      } else if (selection && (g.lead || (!g.touch && !sideways))) startPaint();
+      } else if (
+        selection &&
+        (g.touch ? g.lead && !(sideways && dx > 0) : g.lead || !sideways)
+      )
+        startPaint();
       else return end();
     }
     if (!g) return;
@@ -318,4 +322,131 @@ export function rowGestures({
       cancelAnimationFrame(frame);
     },
   };
+}
+
+export function menuDrag({
+  app,
+  sheet,
+  busy,
+  show,
+  hide,
+  opened,
+  signal,
+}: {
+  app: HTMLElement;
+  sheet: HTMLElement;
+  busy: () => boolean;
+  show: () => void;
+  hide: () => void;
+  opened: () => void;
+  signal: AbortSignal;
+}) {
+  let d:
+      | {
+          pid: number;
+          x: number;
+          y: number;
+          at: number;
+          closing: boolean;
+          moving: boolean;
+          dx: number;
+        }
+      | undefined,
+    settling = false;
+  function end(commit = false) {
+    const old = d;
+    d = undefined;
+    if (!old?.moving) return;
+    const moved = old.closing ? -old.dx : old.dx,
+      flick = moved >= 40 && Date.now() - old.at < 300,
+      done = commit && (flick || moved > innerWidth * 0.3),
+      shown = done !== old.closing,
+      from = sheet.style.transform;
+    sheet.style.transform = shown ? '' : 'translateX(-100%)';
+    if (shown && done) opened();
+    settling = true;
+    const finish = () => {
+      settling = false;
+      if (!signal.aborted && sheet.style.transform) hide();
+    };
+    if (
+      sheet.animate &&
+      !matchMedia('(prefers-reduced-motion: reduce)').matches
+    )
+      sheet
+        .animate(
+          [
+            { transform: from },
+            { transform: shown ? 'none' : 'translateX(-100%)' },
+          ],
+          { duration: 240, easing: 'cubic-bezier(0.32, 0.72, 0, 1)' },
+        )
+        .finished.then(finish, finish);
+    else finish();
+  }
+  app.addEventListener(
+    'pointerdown',
+    (e) => {
+      if (d) return end();
+      if (
+        gesturePref() !== 'on' ||
+        e.pointerType !== 'touch' ||
+        innerWidth > 860 ||
+        (window.visualViewport?.scale ?? 1) > 1.01 ||
+        settling ||
+        busy() ||
+        (e.target as Element).closest('input:not([type=checkbox]),textarea')
+      )
+        return;
+      d = {
+        pid: e.pointerId,
+        x: e.clientX,
+        y: e.clientY,
+        at: Date.now(),
+        closing: !sheet.hidden,
+        moving: false,
+        dx: 0,
+      };
+    },
+    { signal },
+  );
+  window.addEventListener(
+    'pointermove',
+    (e) => {
+      if (!d || e.pointerId !== d.pid) return;
+      d.dx = e.clientX - d.x;
+      const dy = e.clientY - d.y;
+      if (!d.moving) {
+        if (Math.hypot(d.dx, dy) < 8) return;
+        if (
+          Math.abs(d.dx) <= Math.abs(dy) * 1.2 ||
+          d.dx < 0 !== d.closing ||
+          busy()
+        ) {
+          d = undefined;
+          return;
+        }
+        d.moving = true;
+        if (!d.closing) show();
+      }
+      const x = Math.min(0, d.closing ? d.dx : d.dx - innerWidth);
+      sheet.style.transform = `translateX(${x}px)`;
+    },
+    { signal },
+  );
+  for (const type of ['pointerup', 'pointercancel'] as const)
+    window.addEventListener(
+      type,
+      (e) => {
+        if (e.pointerId === d?.pid) end(type === 'pointerup');
+      },
+      { signal },
+    );
+  app.addEventListener(
+    'touchmove',
+    (e) => {
+      if (d?.moving && e.cancelable) e.preventDefault();
+    },
+    { signal, passive: false },
+  );
 }

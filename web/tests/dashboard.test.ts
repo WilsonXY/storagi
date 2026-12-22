@@ -2992,3 +2992,152 @@ test('direct download closing right after the final byte finishes cleanly withou
       .showSaveFilePicker;
   }
 });
+
+const drag = (
+  from: string,
+  steps: [number, number][],
+  { release = 'pointerup', type = 'touch', x = 40 } = {},
+) => {
+  const fire = (target: EventTarget, name: string, dx = 0, dy = 0) =>
+    target.dispatchEvent(
+      Object.assign(
+        new MouseEvent(name, {
+          bubbles: true,
+          button: 0,
+          clientX: x + dx,
+          clientY: 300 + dy,
+        }),
+        { pointerId: 1, pointerType: type },
+      ),
+    );
+  const target = document.querySelector(from)!;
+  fire(target, 'pointerdown');
+  for (const [dx, dy] of steps) fire(window, 'pointermove', dx, dy);
+  const scrolls = target.dispatchEvent(
+    new Event('touchmove', { bubbles: true, cancelable: true }),
+  );
+  const [dx, dy] = steps.at(-1)!;
+  if (release) fire(window, release, dx, dy);
+  return { scrolls };
+};
+const sheet = () => document.querySelector<HTMLElement>('#sheet')!;
+const phone = async () => {
+  vi.stubGlobal('innerWidth', 390);
+  await mount();
+};
+test('on a phone, dragging right opens the menu under the finger and dragging left closes it', async () => {
+  await phone();
+  const held = drag(
+    '[data-id="new-id"] .name',
+    [
+      [20, 2],
+      [200, 4],
+    ],
+    {
+      release: '',
+    },
+  );
+  expect(held.scrolls).toBe(false);
+  expect(sheet().hidden).toBe(false);
+  expect(sheet().style.transform).toBe('translateX(-190px)');
+  expect(document.querySelector('#sheet-slot .nav')).not.toBeNull();
+  drag('.pond-zone', [[200, 4]]);
+  expect(sheet().hidden, 'a second finger cancels').toBe(true);
+
+  drag('.pond-zone', [
+    [20, 2],
+    [200, 4],
+  ]);
+  expect(sheet().hidden).toBe(false);
+  expect(sheet().style.transform).toBe('');
+  expect(document.activeElement?.id).toBe('sheet');
+  expect(
+    document.querySelector('#menu-btn')!.getAttribute('aria-expanded'),
+  ).toBe('true');
+
+  drag(
+    '#sheet .nav',
+    [
+      [-20, 2],
+      [-200, 4],
+    ],
+    { x: 350 },
+  );
+  expect(sheet().hidden).toBe(true);
+  expect(document.querySelector('#side .nav')).not.toBeNull();
+});
+test('a menu drag that is short, vertical, cancelled or taken back changes nothing', async () => {
+  vi.useFakeTimers();
+  await phone();
+  const slow = (from: string, sign: number, open: boolean) => {
+    for (const [steps, release] of [
+      [[[30 * sign, 0]], 'pointerup'],
+      [
+        [
+          [10 * sign, 40],
+          [200 * sign, 60],
+        ],
+        'pointerup',
+      ],
+      [[[200 * sign, 0]], 'pointercancel'],
+      [
+        [
+          [200 * sign, 0],
+          [10 * sign, 0],
+        ],
+        'pointerup',
+      ],
+    ] as [[number, number][], string][]) {
+      drag(from, steps, { release });
+      expect(sheet().hidden, `${steps} ${release}`).toBe(!open);
+      expect(sheet().style.transform).toBe('');
+    }
+  };
+  slow('.pond-zone', 1, false);
+  click('#menu-btn');
+  slow('#sheet .nav', -1, true);
+});
+test('a quick flick is enough for the menu; the same distance held is not', async () => {
+  vi.useFakeTimers();
+  await phone();
+  drag('.pond-zone', [[60, 0]], { release: '' });
+  vi.advanceTimersByTime(600);
+  window.dispatchEvent(
+    Object.assign(new MouseEvent('pointerup', { clientX: 100, clientY: 300 }), {
+      pointerId: 1,
+      pointerType: 'touch',
+    }),
+  );
+  expect(sheet().hidden).toBe(true);
+  drag('.pond-zone', [[60, 0]]);
+  expect(sheet().hidden).toBe(false);
+});
+test('menu drags leave checkboxes, fields, mouse, wide screens and the gesture switch alone', async () => {
+  await phone();
+  const right: [number, number][] = [
+    [20, 2],
+    [200, 4],
+  ];
+  drag('[data-id="new-id"] .lead input', right);
+  expect(sheet().hidden).toBe(false);
+  expect(document.querySelector('#sel-count')?.textContent).toBe('0');
+  click('#sheet-close');
+  drag('[data-id="new-id"] .lead', [[2, 40]]);
+  expect(document.querySelector('#sel-count')?.textContent).not.toBe('0');
+  expect(sheet().hidden).toBe(true);
+  drag('#search', right);
+  expect(sheet().hidden).toBe(true);
+  drag('.pond-zone', right, { type: 'mouse' });
+  expect(sheet().hidden).toBe(true);
+  vi.stubGlobal('innerWidth', 1000);
+  drag('.pond-zone', right);
+  expect(sheet().hidden).toBe(true);
+  vi.stubGlobal('innerWidth', 390);
+  localStorage.setItem('storagi.gestures', 'off');
+  try {
+    drag('.pond-zone', right);
+    expect(sheet().hidden).toBe(true);
+  } finally {
+    localStorage.removeItem('storagi.gestures');
+  }
+});

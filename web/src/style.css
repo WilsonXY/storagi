@@ -1723,6 +1723,8 @@ body.painting * {
   inset: 0;
   z-index: 40;
   background: var(--ground);
+  box-shadow: 1px 0 0 var(--control);
+  outline: none;
 }
 .sheet-inner {
   display: flex;
