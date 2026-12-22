@@ -17,14 +17,14 @@
 
 ## Changes
 
-- `web/src/shelf.html`, `web/src/style.css`, `web/src/dashboard.ts`: the button, the menu, and closing it on a choice, an outside press or Escape. Escape closes only the menu, so selected files stay selected.
+- `web/src/shelf.html`, `web/src/style.css`, `web/src/dashboard.ts`: the button, the menu, and closing it on a choice, an outside press, Escape, focus landing elsewhere, or a window too wide for it. Escape closes only the menu, so selected files stay selected.
 - `web/tests/dashboard.test.ts`, `scripts/acceptance-text-browser.test.ts`: tests. `README.md`: one sentence.
 
 ## Verification
 
 Run through `remote-run.sh` on the cloud box:
 
-- The two new dashboard tests failed before the change and pass after it.
+- The three new dashboard tests failed before their change and pass after it.
 - `npm run check`: exit 0.
 - Chromium on the local demo at 320, 360, 390, 728 and 860 px: the title opens the menu; choosing, pressing outside, Escape and the keyboard work; no page errors. At 861 and 1440 px the button is absent.
 - Header width compared with the old layout at 320, 360 and 390 px: never wider.
