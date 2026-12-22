@@ -355,7 +355,12 @@ export function menuDrag({
         }
       | undefined,
     settling = false;
-  const selecting = () => !!window.getSelection()?.toString();
+  const zoomed = () => (window.visualViewport?.scale ?? 1) > 1.01;
+  window.visualViewport?.addEventListener(
+    'resize',
+    () => app.classList.toggle('zoomed', zoomed()),
+    { signal },
+  );
   function end(commit = false) {
     const old = d;
     d = undefined;
@@ -395,11 +400,10 @@ export function menuDrag({
         gesturePref() !== 'on' ||
         e.pointerType !== 'touch' ||
         innerWidth > 860 ||
-        (window.visualViewport?.scale ?? 1) > 1.01 ||
+        zoomed() ||
         settling ||
         busy() ||
         !e.isPrimary ||
-        selecting() ||
         (e.target as Element).closest('input:not([type=checkbox]),textarea')
       )
         return;
@@ -427,7 +431,7 @@ export function menuDrag({
           Math.abs(d.dx) <= Math.abs(dy) * 1.2 ||
           d.dx < 0 !== d.closing ||
           busy() ||
-          selecting()
+          (!d.closing && window.getSelection()?.toString())
         ) {
           d = undefined;
           return;
@@ -449,11 +453,4 @@ export function menuDrag({
       },
       { signal },
     );
-  app.addEventListener(
-    'touchmove',
-    (e) => {
-      if (d?.moving && e.cancelable) e.preventDefault();
-    },
-    { signal, passive: false },
-  );
 }

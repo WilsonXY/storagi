@@ -1806,6 +1806,10 @@ body.painting * {
   :root {
     --gut: 16px;
   }
+  .app.gestures:not(.zoomed),
+  .app.gestures:not(.zoomed) .text-card pre {
+    touch-action: pan-y pinch-zoom;
+  }
   .app {
     grid-template-columns: minmax(0, 1fr);
   }

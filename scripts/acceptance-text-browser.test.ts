@@ -1103,6 +1103,10 @@ test('text moves between two browser devices using the actual authenticated serv
       const send = (type: string, touchPoints: { x: number; y: number }[]) =>
         cdp.send('Input.dispatchTouchEvent', { type, touchPoints });
       await send('touchStart', [{ x: from[0], y: from[1] }]);
+      for (const px of [1, 3, 6])
+        await send('touchMove', [
+          { x: from[0] + px * Math.sign(to[0] - from[0]), y: from[1] },
+        ]);
       for (let step = 1; step <= 8; step++)
         await send('touchMove', [
           {

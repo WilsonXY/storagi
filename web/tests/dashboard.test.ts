@@ -3013,12 +3013,8 @@ const drag = (
   const target = document.querySelector(from)!;
   fire(target, 'pointerdown');
   for (const [dx, dy] of steps) fire(window, 'pointermove', dx, dy);
-  const scrolls = target.dispatchEvent(
-    new Event('touchmove', { bubbles: true, cancelable: true }),
-  );
   const [dx, dy] = steps.at(-1)!;
   if (release) fire(window, release, dx, dy);
-  return { scrolls };
 };
 const sheet = () => document.querySelector<HTMLElement>('#sheet')!;
 const phone = async () => {
@@ -3027,7 +3023,7 @@ const phone = async () => {
 };
 test('on a phone, dragging right opens the menu under the finger and dragging left closes it', async () => {
   await phone();
-  const held = drag(
+  drag(
     '[data-id="new-id"] .name',
     [
       [20, 2],
@@ -3037,7 +3033,6 @@ test('on a phone, dragging right opens the menu under the finger and dragging le
       release: '',
     },
   );
-  expect(held.scrolls).toBe(false);
   expect(sheet().hidden).toBe(false);
   expect(sheet().style.transform).toBe('translateX(-190px)');
   expect(document.querySelector('#sheet-slot .nav')).not.toBeNull();
@@ -3156,6 +3151,34 @@ test('a second finger or selected text never starts a menu drag', async () => {
   expect(sheet().hidden).toBe(true);
   window.getSelection()!.removeAllRanges();
   drag('.pond-zone', right);
+  expect(sheet().hidden).toBe(false);
+});
+test('text left selected on the page does not stop a drag from closing the menu', async () => {
+  await phone();
+  click('#menu-btn');
+  window
+    .getSelection()!
+    .selectAllChildren(document.querySelector('#gesture-desc')!);
+  drag('#sheet .nav', [[-200, 4]], { x: 350 });
+  expect(sheet().hidden).toBe(true);
+  window.getSelection()!.removeAllRanges();
+});
+test('a pinch-zoomed page pans freely instead of dragging the menu', async () => {
+  const viewport = Object.assign(new EventTarget(), { scale: 1 });
+  vi.stubGlobal('visualViewport', viewport);
+  await phone();
+  const app = document.querySelector('#shelf-app')!;
+  const zoom = (scale: number) => {
+    viewport.scale = scale;
+    viewport.dispatchEvent(new Event('resize'));
+  };
+  zoom(2);
+  expect(app.classList.contains('zoomed')).toBe(true);
+  drag('.pond-zone', [[200, 4]]);
+  expect(sheet().hidden).toBe(true);
+  zoom(1);
+  expect(app.classList.contains('zoomed')).toBe(false);
+  drag('.pond-zone', [[200, 4]]);
   expect(sheet().hidden).toBe(false);
 });
 test('tapping the menu button while a menu drag snaps back opens the menu once', async () => {
