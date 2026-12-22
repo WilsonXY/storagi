@@ -2347,7 +2347,7 @@ test('the breadcrumb menu closes on a second press, an outside press or Escape',
   expect(title.textContent).toBe('Inbox');
 });
 
-test('the breadcrumb menu closes when focus moves out of it or the window resizes', async () => {
+test('the breadcrumb menu closes when focus moves out of it or the window outgrows it', async () => {
   const { button, menu } = await mountCrumb();
   const search = document.querySelector<HTMLElement>('#search')!;
   button.focus();
@@ -2358,7 +2358,16 @@ test('the breadcrumb menu closes when focus moves out of it or the window resize
   expect(menu.hidden).toBe(true);
   expect(document.activeElement).toBe(search);
 
+  search.blur();
   button.click();
+  expect(document.activeElement).toBe(document.body);
+  document.querySelector<HTMLElement>('#menu-btn')!.focus();
+  expect(menu.hidden).toBe(true);
+
+  button.click();
+  window.dispatchEvent(new Event('resize'));
+  expect(menu.hidden).toBe(false);
+  vi.stubGlobal('innerWidth', 861);
   window.dispatchEvent(new Event('resize'));
   expect(menu.hidden).toBe(true);
 });
