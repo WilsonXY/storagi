@@ -1807,7 +1807,8 @@ body.painting * {
     --gut: 16px;
   }
   .app.gestures:not(.zoomed),
-  .app.gestures:not(.zoomed) .text-card pre {
+  .app.gestures:not(.zoomed) .text-card pre,
+  .app.gestures:not(.zoomed) .retention-options {
     touch-action: pan-y pinch-zoom;
   }
   .app {

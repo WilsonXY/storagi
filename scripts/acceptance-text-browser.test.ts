@@ -1123,11 +1123,19 @@ test('text moves between two browser devices using the actual authenticated serv
       const box = await receiver.locator(target).first().boundingBox();
       const y = box.y + box.height / 2;
       await touchDrag([30, y], [250, y + 10], async () => {
-        const left = (await menu.boundingBox()).x;
-        assert.ok(
-          Math.abs(left - (220 - 390)) < 2,
-          `menu follows the finger from ${target}, got ${left}`,
-        );
+        await receiver
+          .waitForFunction(
+            () =>
+              Math.abs(
+                document.querySelector('#sheet')!.getBoundingClientRect().left +
+                  170,
+              ) < 2,
+            undefined,
+            { timeout: 3000 },
+          )
+          .catch(() =>
+            assert.fail(`menu does not follow the finger from ${target}`),
+          );
         await receiver.screenshot({
           path: path.join(artifacts, 'menu-drag-390.png'),
         });

@@ -27,7 +27,7 @@
 
 - The open/close, flick and exclusion tests were seen failing before the code. The "changes nothing" test passed from the start, because nothing opened the menu yet.
 - `npm run check` parts, run separately on the cloud box: comments 8, web 279, server 97, CLI 19, HTTP acceptance 11, deploy 155, type checks and builds pass.
-- Chromium with real touch input at 390 px: the CI Text check, and a throwaway Inbox script (25 checks, starting with 1 to 6 px moves like a real finger): opening from a checkbox, a file name, the pond and the Choose files button; closing; short and cancelled drags; vertical scrolling; the delete swipe and its Undo; reduced motion; menu links; a file row replaced mid-drag.
+- Chromium with real touch input at 390 px: the CI Text check, and a throwaway Inbox script (29 checks, starting with 1 to 6 px moves like a real finger): opening from a checkbox, a file name, the pond and the Choose files button; closing; short and cancelled drags; vertical scrolling; the delete swipe and its Undo; reduced motion; menu links; a file row replaced mid-drag; a drag that curves upward; opening from the retention list.
 
 ## Findings and limitations
 

@@ -356,11 +356,9 @@ export function menuDrag({
       | undefined,
     settling = false;
   const zoomed = () => (window.visualViewport?.scale ?? 1) > 1.01;
-  window.visualViewport?.addEventListener(
-    'resize',
-    () => app.classList.toggle('zoomed', zoomed()),
-    { signal },
-  );
+  const syncZoom = () => app.classList.toggle('zoomed', zoomed());
+  window.visualViewport?.addEventListener('resize', syncZoom, { signal });
+  syncZoom();
   function end(commit = false) {
     const old = d;
     d = undefined;

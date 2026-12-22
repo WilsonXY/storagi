@@ -3164,10 +3164,11 @@ test('text left selected on the page does not stop a drag from closing the menu'
   window.getSelection()!.removeAllRanges();
 });
 test('a pinch-zoomed page pans freely instead of dragging the menu', async () => {
-  const viewport = Object.assign(new EventTarget(), { scale: 1 });
+  const viewport = Object.assign(new EventTarget(), { scale: 2 });
   vi.stubGlobal('visualViewport', viewport);
   await phone();
   const app = document.querySelector('#shelf-app')!;
+  expect(app.classList.contains('zoomed'), 'zoomed before mount').toBe(true);
   const zoom = (scale: number) => {
     viewport.scale = scale;
     viewport.dispatchEvent(new Event('resize'));
