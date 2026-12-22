@@ -2226,7 +2226,7 @@ test('Text preference survives a login round trip without the URL hash', async (
   );
 });
 
-test('shelf navigation exists only in the sidebar and phone menu, with Text koi canvas', async () => {
+test('shelf navigation stays out of the page body, with Text koi canvas', async () => {
   const api = service();
   await mount(
     vi.fn(async (url: RequestInfo | URL) =>
@@ -2262,6 +2262,89 @@ test('shelf navigation exists only in the sidebar and phone menu, with Text koi 
   expect(
     document.querySelector('#nav-transfers')?.getAttribute('aria-expanded'),
   ).toBe('true');
+});
+
+async function mountCrumb() {
+  vi.stubGlobal('innerWidth', 390);
+  const api = service();
+  await mount(
+    vi.fn(async (url: RequestInfo | URL) =>
+      String(url) === '/api/texts'
+        ? Response.json({ texts: [] })
+        : api.fetcher(url),
+    ),
+  );
+  return {
+    button: document.querySelector<HTMLButtonElement>('.crumb button')!,
+    menu: document.querySelector<HTMLElement>('#crumb-menu')!,
+    title: document.querySelector<HTMLElement>('#page-title')!,
+  };
+}
+
+test('the breadcrumb switches between Inbox and Text, without Settings', async () => {
+  const { button, menu, title } = await mountCrumb();
+  const options = [...menu.querySelectorAll('a')];
+  const current = () =>
+    menu.querySelector('[aria-current="page"]')?.textContent?.trim();
+  expect(options.map((x) => x.textContent?.trim())).toEqual(['Inbox', 'Text']);
+  expect(menu.hidden).toBe(true);
+  expect(button.getAttribute('aria-expanded')).toBe('false');
+
+  button.click();
+  expect(menu.hidden).toBe(false);
+  expect(button.getAttribute('aria-expanded')).toBe('true');
+  expect(current()).toBe('Inbox');
+
+  options[1].focus();
+  options[1].click();
+  await tick();
+  expect(title.textContent).toBe('Text');
+  expect(document.querySelector<HTMLElement>('#text-shelf')!.hidden).toBe(
+    false,
+  );
+  expect(menu.hidden).toBe(true);
+  expect(button.getAttribute('aria-expanded')).toBe('false');
+  expect(document.activeElement).toBe(button);
+  expect(current()).toBe('Text');
+
+  click('#nav-settings');
+  expect(title.textContent).toBe('Settings');
+  expect(current()).toBeUndefined();
+  button.click();
+  options[0].click();
+  expect(title.textContent).toBe('Inbox');
+});
+
+test('the breadcrumb menu closes on a second press, an outside press or Escape', async () => {
+  const { button, menu, title } = await mountCrumb();
+  const press = (target: Element) =>
+    target.dispatchEvent(new Event('pointerdown', { bubbles: true }));
+
+  button.click();
+  press(button);
+  button.click();
+  expect(menu.hidden).toBe(true);
+
+  button.click();
+  press(menu);
+  expect(menu.hidden).toBe(false);
+  press(document.querySelector('#groups')!);
+  expect(menu.hidden).toBe(true);
+  expect(button.getAttribute('aria-expanded')).toBe('false');
+
+  document.querySelector<HTMLInputElement>('#groups .row input')!.click();
+  expect(document.querySelector('#groups .row.selected')).not.toBeNull();
+  button.click();
+  menu.querySelector('a')!.focus();
+  menu
+    .querySelector('a')!
+    .dispatchEvent(
+      new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }),
+    );
+  expect(menu.hidden).toBe(true);
+  expect(document.activeElement).toBe(button);
+  expect(document.querySelector('#groups .row.selected')).not.toBeNull();
+  expect(title.textContent).toBe('Inbox');
 });
 
 test('Inbox and Text share one 60 s refresh, hidden-tab pause, return refresh, manual Refresh and offline retry', async () => {
