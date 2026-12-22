@@ -211,7 +211,9 @@ export function rowGestures({
         g.swipe = startSwipe(row);
       } else if (
         selection &&
-        (g.touch ? g.lead && !(sideways && dx > 0) : g.lead || !sideways)
+        (g.touch
+          ? g.lead && !(sideways && dx > 0 && innerWidth <= 860)
+          : g.lead || !sideways)
       )
         startPaint();
       else return end();
@@ -353,6 +355,7 @@ export function menuDrag({
         }
       | undefined,
     settling = false;
+  const selecting = () => !!window.getSelection()?.toString();
   function end(commit = false) {
     const old = d;
     d = undefined;
@@ -395,6 +398,8 @@ export function menuDrag({
         (window.visualViewport?.scale ?? 1) > 1.01 ||
         settling ||
         busy() ||
+        !e.isPrimary ||
+        selecting() ||
         (e.target as Element).closest('input:not([type=checkbox]),textarea')
       )
         return;
@@ -421,12 +426,14 @@ export function menuDrag({
         if (
           Math.abs(d.dx) <= Math.abs(dy) * 1.2 ||
           d.dx < 0 !== d.closing ||
-          busy()
+          busy() ||
+          selecting()
         ) {
           d = undefined;
           return;
         }
         d.moving = true;
+        app.setPointerCapture?.(d.pid);
         if (!d.closing) show();
       }
       const x = Math.min(0, d.closing ? d.dx : d.dx - innerWidth);

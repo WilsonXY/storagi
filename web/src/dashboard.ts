@@ -1232,6 +1232,7 @@ export async function createDashboard(
     $('#menu-btn').setAttribute('aria-expanded', 'false');
   }
   function showSheet() {
+    if (!$('#sheet').hidden) return;
     $('#sheet-slot').append($('#side .nav'), $('#side .side-foot'));
     $('#sheet').hidden = false;
     $('#menu-btn').setAttribute('aria-expanded', 'true');

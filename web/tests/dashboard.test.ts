@@ -2996,7 +2996,7 @@ test('direct download closing right after the final byte finishes cleanly withou
 const drag = (
   from: string,
   steps: [number, number][],
-  { release = 'pointerup', type = 'touch', x = 40 } = {},
+  { release = 'pointerup', type = 'touch', x = 40, isPrimary = true } = {},
 ) => {
   const fire = (target: EventTarget, name: string, dx = 0, dy = 0) =>
     target.dispatchEvent(
@@ -3007,7 +3007,7 @@ const drag = (
           clientX: x + dx,
           clientY: 300 + dy,
         }),
-        { pointerId: 1, pointerType: type },
+        { pointerId: isPrimary ? 1 : 2, pointerType: type, isPrimary },
       ),
     );
   const target = document.querySelector(from)!;
@@ -3140,4 +3140,42 @@ test('menu drags leave checkboxes, fields, mouse, wide screens and the gesture s
   } finally {
     localStorage.removeItem('storagi.gestures');
   }
+});
+test('a second finger or selected text never starts a menu drag', async () => {
+  await phone();
+  const right: [number, number][] = [
+    [20, 2],
+    [200, 4],
+  ];
+  drag('.pond-zone', [[0, 40]], { release: '' });
+  drag('.pond-zone', right, { isPrimary: false });
+  expect(sheet().hidden).toBe(true);
+  const text = document.querySelector('#gesture-desc')!;
+  window.getSelection()!.selectAllChildren(text);
+  drag('.pond-zone', right);
+  expect(sheet().hidden).toBe(true);
+  window.getSelection()!.removeAllRanges();
+  drag('.pond-zone', right);
+  expect(sheet().hidden).toBe(false);
+});
+test('tapping the menu button while a menu drag snaps back opens the menu once', async () => {
+  await phone();
+  let settle = () => {};
+  const finished = new Promise<void>((resolve) => (settle = resolve));
+  sheet().animate = vi.fn(() => ({ finished }) as unknown as Animation);
+  vi.stubGlobal('matchMedia', () => ({ matches: false }));
+  drag('.pond-zone', [[30, 0]]);
+  click('#menu-btn');
+  settle();
+  await tick();
+  expect(sheet().hidden).toBe(false);
+  expect(document.querySelector('#sheet-slot')!.textContent).not.toContain(
+    'null',
+  );
+});
+test('a sideways drag from a checkbox still selects on a wide touch screen', async () => {
+  await mount();
+  vi.stubGlobal('innerWidth', 1000);
+  drag('[data-id="new-id"] .lead input', [[20, 2]]);
+  expect(document.querySelector('#sel-count')?.textContent).not.toBe('0');
 });
