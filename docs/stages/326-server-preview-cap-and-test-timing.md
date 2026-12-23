@@ -1,6 +1,6 @@
 # 326: Preview slots per app, HTTPS-only enrollment and server test timing
 
-- Status: completed; reviews are in [stage 327](327-server-preview-cap-and-test-timing-reviews.md)
+- Status: completed; reviews are in [stage 327](327-server-preview-cap-and-test-timing-reviews.md) and [stage 334](334-server-preview-cap-and-test-timing-review-round-2.md)
 - Started / last updated: 2026-12-23 (Asia/Kuala_Lumpur)
 - Coordinator thread: T3 thread `12923f32-d591-4729-a5a6-d2413b0ee56d`
 - Agent/task/thread identifiers: one T3 thread, started by the coordinator, did this stage itself

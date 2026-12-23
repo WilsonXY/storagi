@@ -1,9 +1,9 @@
 # 327: Preview slots, enrollment and test timing, independent reviews
 
-- Status: completed, PASS from both available reviewers in both rounds
+- Status: completed, PASS from both available reviewers; the re-check is in [stage 334](334-server-preview-cap-and-test-timing-review-round-2.md)
 - Started / completed: 2026-12-23 (Asia/Kuala_Lumpur)
 - Coordinator thread: as in [stage 326](326-server-preview-cap-and-test-timing.md); the stage 326 thread writes this record from the reviewers' reports and evidence it checked
-- Workspace/branch and reviewed commits: `fix/server-preview-cap-and-test-timing`; `61f03a7`, then `2c20916`, both against `814cb86`
+- Workspace/branch and reviewed commit: `fix/server-preview-cap-and-test-timing`; `61f03a7` against `814cb86`
 - Scope: independent read-only reviews of stage 326 in separate T3 worktrees
 
 ## Reviewers
@@ -15,14 +15,12 @@ Models and efforts are as requested and reported by T3 Code; session logs were n
 | `61f03a7` | Claude | `claude-opus-5-6`, effort high | PASS, 4 suggestions |
 | `61f03a7` | Antigravity | `gemini-4-neon`, `thought_level: high` | PASS, 4 suggestions |
 | any | Codex | `gpt-6.2-sol`, effort high | Unavailable: not offered in T3 Code |
-| `2c20916` | Claude, fresh session | as above | PASS, 1 suggestion, 1 nit |
-| `2c20916` | Antigravity, fresh session | as above | PASS, 2 suggestions |
 
 ## Findings and responses
 
 All findings were suggestions; none was blocking.
 
-| Finding | Reported by | Response | Accepted by |
+| Finding | Reported by | Response (in `2c20916`) | Accepted by, in stage 334 |
 | --- | --- | --- | --- |
 | The record said the openid-client flag covers only requests; it also covers the login and logout URLs the library builds | Claude | Fixed in the record; the conclusion holds | Both |
 | Two 10 second request limits were left | Both | Raised to 20 and 15 seconds | Both |
@@ -30,9 +28,6 @@ All findings were suggestions; none was blocking.
 | Fixtures are made before `try`, so a failed setup could leave a server listening | Claude | Declined: every server test does this, and it matters only once setup has failed | Claude |
 | The stand-in ffmpeg had paths pasted into its script | Antigravity | It now finds its files next to itself | Both |
 | Three hand-written timers in `direct.test.ts` repeated the shared limit | Antigravity | They use `promptly` | Both |
-| The stand-in could stop if `cd` fails | Antigravity | Declined: its folder always exists while the test runs, and without it the script already exits | not sent back |
-| "Its three polls" was unclear in the record | Antigravity | Reworded | not sent back |
-| The link to this record was missing | Claude | This file | not sent back |
 
 ## Repository checks
 
@@ -40,4 +35,4 @@ Each reviewer worktree was clean at its starting commit afterwards and was remov
 
 ## Handoff
 
-Push, open the PR and wait for CI. The owner decides on merging.
+Both reviewers re-check `2c20916` in stage 334.

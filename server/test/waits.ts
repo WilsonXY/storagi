@@ -11,7 +11,7 @@ export async function until(
   message: string,
 ) {
   const end = Date.now() + LIMIT_MS;
-  while (!(await check())) {
+  while (!(await promptly(check(), message, end - Date.now()))) {
     assert.ok(Date.now() < end, message);
     await delay(10);
   }
@@ -29,15 +29,16 @@ export const untilWritten = (
   );
 
 export async function promptly<T>(
-  work: Promise<T>,
+  work: T | Promise<T>,
   message: string,
+  limit = LIMIT_MS,
 ): Promise<T> {
   let timer: NodeJS.Timeout | undefined;
   try {
     return await Promise.race([
       work,
       new Promise<never>((_, reject) => {
-        timer = setTimeout(() => reject(new Error(message)), LIMIT_MS);
+        timer = setTimeout(() => reject(new Error(message)), limit);
       }),
     ]);
   } finally {
