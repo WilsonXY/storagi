@@ -7,23 +7,9 @@ import path from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { fixture } from './fixtures.js';
 import { upload } from './uploads.js';
+import { promptly, until } from './waits.js';
 
-async function promptly<T>(work: Promise<T>): Promise<T> {
-  let timer: NodeJS.Timeout | undefined;
-  try {
-    return await Promise.race([
-      work,
-      new Promise<never>((_, reject) => {
-        timer = setTimeout(
-          () => reject(new Error('Operation blocked by paused download')),
-          10000,
-        );
-      }),
-    ]);
-  } finally {
-    clearTimeout(timer);
-  }
-}
+const blocked = 'Operation blocked by paused download';
 
 for (const retirement of ['delete', 'expiry'])
   test(`paused download permits ranges, ${retirement} and independent expiry while retaining bytes and quota until close`, async () => {
@@ -57,6 +43,7 @@ for (const retirement of ['delete', 'expiry'])
           headers: { ...f.headers, range: 'bytes=1-4' },
           signal: AbortSignal.timeout(10000),
         }),
+        blocked,
       );
       assert.equal(range.status, 206);
       assert.equal(await range.text(), '1234');
@@ -68,6 +55,7 @@ for (const retirement of ['delete', 'expiry'])
                 method: 'DELETE',
                 headers: f.headers,
               }),
+              blocked,
             )
           ).status,
           204,
@@ -79,7 +67,7 @@ for (const retirement of ['delete', 'expiry'])
       f.app.storage.db
         .prepare('UPDATE files SET expiresAt=? WHERE id=?')
         .run(f.now(), other);
-      await promptly(f.app.cleanup());
+      await promptly(f.app.cleanup(), blocked);
       assert.equal(f.app.storage.get(id), undefined);
       assert.equal(f.app.storage.get(other), undefined);
       await assert.rejects(access(path.join(f.app.storage.filesDir, id)));
@@ -114,9 +102,10 @@ for (const retirement of ['delete', 'expiry'])
         createHash('sha256').update(data).digest('hex'),
         'active descriptor remains readable after unlink',
       );
-      for (let i = 0; i < 100 && f.app.storage.usage().usedBytes; i++)
-        await delay(10);
-      assert.equal(f.app.storage.usage().usedBytes, 0);
+      await until(
+        () => f.app.storage.usage().usedBytes === 0,
+        'closed download releases its quota',
+      );
       assert.ok(await upload(f, 'new upload'));
     } finally {
       paused?.destroy();
@@ -130,7 +119,8 @@ test('download socket idle timeout closes its descriptor and releases retired qu
     f = await fixture(data.length);
   let request: http.ClientRequest | undefined,
     paused: http.IncomingMessage | undefined,
-    configured = 0;
+    configured = 0,
+    startIdleTimer: (() => void) | undefined;
   try {
     const id = await upload(f, data);
     f.app.server.on('request', (req, res) => {
@@ -138,7 +128,8 @@ test('download socket idle timeout closes its descriptor and releases retired qu
       const setTimeout = res.setTimeout;
       res.setTimeout = function (msec, callback) {
         configured = msec;
-        return setTimeout.call(this, 100, callback);
+        startIdleTimer = () => setTimeout.call(this, 100, callback);
+        return this;
       };
     });
     paused = await new Promise<http.IncomingMessage>((resolve, reject) => {
@@ -168,11 +159,10 @@ test('download socket idle timeout closes its descriptor and releases retired qu
       204,
     );
     assert.equal(f.app.storage.usage().usedBytes, data.length);
-    for (let i = 0; i < 100 && f.app.storage.usage().usedBytes; i++)
-      await delay(10);
-    assert.equal(
-      f.app.storage.usage().usedBytes,
-      0,
+    assert.ok(startIdleTimer);
+    startIdleTimer();
+    await until(
+      () => f.app.storage.usage().usedBytes === 0,
       'idle disconnect finally closes the unlinked descriptor',
     );
   } finally {

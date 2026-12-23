@@ -1,10 +1,11 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync, spawnSync } from 'node:child_process';
-import { chmod, readFile, writeFile } from 'node:fs/promises';
+import { chmod, readFile, rm, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { fixture } from './fixtures.js';
 import { upload } from './uploads.js';
+import { until } from './waits.js';
 
 const skip =
   !process.env.CI &&
@@ -123,32 +124,90 @@ test(
   },
 );
 
+async function heldFfmpeg(f: Awaited<ReturnType<typeof fixture>>) {
+  const bin = path.join(f.dir, 'ffmpeg'),
+    hold = path.join(f.dir, 'hold'),
+    started = path.join(f.dir, 'started'),
+    saved = process.env.PATH;
+  await writeFile(hold, '');
+  await writeFile(started, '');
+  await writeFile(
+    bin,
+    `#!/bin/sh\n[ -e '${hold}' ] || exit 0\necho >>'${started}'\nexec sleep 60\n`,
+  );
+  await chmod(bin, 0o755);
+  process.env.PATH = `${f.dir}:${saved}`;
+  return {
+    started: async (count: number) =>
+      until(
+        async () => (await readFile(started, 'utf8')).length === count,
+        `${count} held previews start`,
+      ),
+    release: () => rm(hold),
+    restore: () => {
+      process.env.PATH = saved;
+    },
+  };
+}
+async function previews(f: Awaited<ReturnType<typeof fixture>>) {
+  const id = await upload(f, 'x', 'photo.png');
+  return (signal?: AbortSignal) =>
+    f
+      .request(`/api/files/${id}/preview`, { headers: f.headers, signal })
+      .then((r) => r.status);
+}
+
 test('at most two previews transcode at once, and failed or cancelled ones free their slot', async () => {
   const f = await fixture(1000),
-    saved = process.env.PATH;
+    ffmpeg = await heldFfmpeg(f),
+    first = new AbortController(),
+    second = new AbortController();
   try {
-    await writeFile(path.join(f.dir, 'ffmpeg'), '#!/bin/sh\nexec sleep 1\n');
-    await chmod(path.join(f.dir, 'ffmpeg'), 0o755);
-    process.env.PATH = `${f.dir}:${saved}`;
-    const id = await upload(f, 'x', 'photo.png'),
-      get = (signal?: AbortSignal) =>
-        f
-          .request(`/api/files/${id}/preview`, { headers: f.headers, signal })
-          .then((r) => r.status);
-    assert.deepEqual(
-      (await Promise.all([get(), get(), get()])).sort(),
-      [422, 422, 503],
+    const get = await previews(f),
+      cancelled = [first, second].map(({ signal }) =>
+        get(signal).catch(() => 'aborted'),
+      );
+    await ffmpeg.started(2);
+    assert.equal(await get(), 503);
+    await ffmpeg.release();
+    first.abort();
+    assert.equal(await cancelled[0], 'aborted');
+    await until(
+      async () => (await get()) === 422,
+      'a cancelled preview frees its slot',
     );
-    assert.equal(await get(), 422);
-    const abort = new AbortController(),
-      cancelled = get(abort.signal).catch(() => 'aborted');
-    await new Promise((r) => setTimeout(r, 200));
-    abort.abort();
-    assert.equal(await cancelled, 'aborted');
-    await new Promise((r) => setTimeout(r, 200));
-    assert.deepEqual(await Promise.all([get(), get()]), [422, 422]);
+    assert.equal(await get(), 422, 'a failed preview frees its slot');
+    second.abort();
+    assert.equal(await cancelled[1], 'aborted');
   } finally {
-    process.env.PATH = saved;
+    first.abort();
+    second.abort();
+    ffmpeg.restore();
     await f.close();
+  }
+});
+
+test('each app has its own preview slots', async () => {
+  const busy = await fixture(1000),
+    idle = await fixture(1000),
+    ffmpeg = await heldFfmpeg(busy),
+    abort = new AbortController();
+  try {
+    const get = await previews(busy),
+      other = await previews(idle),
+      held = [get(abort.signal), get(abort.signal)].map((r) =>
+        r.catch(() => 'aborted'),
+      );
+    await ffmpeg.started(2);
+    await ffmpeg.release();
+    assert.equal(await get(), 503);
+    assert.equal(await other(), 422);
+    abort.abort();
+    assert.deepEqual(await Promise.all(held), ['aborted', 'aborted']);
+  } finally {
+    abort.abort();
+    ffmpeg.restore();
+    await busy.close();
+    await idle.close();
   }
 });
