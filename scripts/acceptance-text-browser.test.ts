@@ -185,29 +185,6 @@ test('text moves between two browser devices using the actual authenticated serv
       await page.screenshot({ path: path.join(artifacts, shot) });
     };
     const sender = await desktop.newPage();
-    await sender.addInitScript(() => {
-      const fetch = window.fetch;
-      (window as any).textReads = 0;
-      let beforeRefresh = 0;
-      document.addEventListener(
-        'click',
-        (event) => {
-          if ((event.target as Element).closest('#refresh'))
-            beforeRefresh = (window as any).textReads;
-        },
-        true,
-      );
-      window.addEventListener('click', (event) => {
-        if ((event.target as Element).closest('#refresh'))
-          (window as any).refreshReads =
-            (window as any).textReads - beforeRefresh;
-      });
-      window.fetch = (input: RequestInfo | URL, init?: RequestInit) => {
-        if (String(input) === '/api/texts' && (init?.method ?? 'GET') === 'GET')
-          (window as any).textReads++;
-        return fetch.call(window, input, init);
-      };
-    });
     const receiver = await phone.newPage();
     let releaseLoading!: () => void;
     const loadingGate = new Promise<void>((resolve) => {
@@ -1384,14 +1361,28 @@ test('text moves between two browser devices using the actual authenticated serv
           throw new Error(`Fixture send failed: ${response.status}`);
       }
     });
-    let refreshRead = false;
-    for (let attempt = 0; attempt < 10 && !refreshRead; attempt++) {
-      await sender.locator('#refresh').click();
-      refreshRead = await sender.evaluate(
-        () => (window as any).refreshReads > 0,
-      );
-    }
-    assert.ok(refreshRead, 'manual Refresh itself starts a fresh Text read');
+    await sender.clock.pauseAt(
+      await sender.evaluate(() => Date.now() + 10_000),
+    );
+    await sender.locator('#fresh.busy').waitFor({ state: 'detached' });
+    let textReads = 0;
+    const countTextRead = (request: any) => {
+      if (
+        request.method() === 'GET' &&
+        new URL(request.url()).pathname === '/api/texts'
+      )
+        textReads++;
+    };
+    sender.on('request', countTextRead);
+    await sender.locator('#refresh').click();
+    await sender.locator('#fresh.busy').waitFor({ state: 'detached' });
+    sender.off('request', countTextRead);
+    assert.equal(
+      textReads,
+      1,
+      'one Refresh click starts exactly one Text read',
+    );
+    await sender.clock.resume();
     await sender.locator('#text-items article').nth(14).waitFor();
     await sender.setViewportSize({ width: 1440, height: 1400 });
     await sender.evaluate(() => window.scrollTo(0, 0));
