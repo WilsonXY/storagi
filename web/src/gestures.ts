@@ -46,6 +46,7 @@ export function rowGestures({
     dead = false;
   const busy = () => settling || !!wheel || (!!g && g.mode !== 'pending');
   function render() {
+    if (dead) return;
     if (!busy()) return draw();
     for (const row of groups.querySelectorAll<HTMLElement>(rowSelector))
       if (row !== leaving) update(row);
@@ -86,7 +87,7 @@ export function rowGestures({
       s.row.classList.remove('swiping');
       settling = false;
       leaving = undefined;
-      if (!dead) draw();
+      render();
     };
     if (s.row.animate) {
       s.row

@@ -1284,6 +1284,61 @@ test('confirming a delete in the middle of a drag-select drops that row from the
   pointer(window, 'pointerup', 30);
   expect(document.querySelector('#sel-count')?.textContent).toBe('1');
 });
+test('a refresh during a drag-select moves no row until the drag ends, and closing the shelf mid-drag redraws nothing', async () => {
+  const { list } = await mountFiles('one', 'two');
+  const drag = () => {
+    pointer(document.querySelector('[data-id="one"] .lead')!, 'pointerdown', 0);
+    pointer(window, 'pointermove', 20);
+  };
+  drag();
+  list('new', 'one', 'two');
+  click('#refresh');
+  await tick();
+  expect(ids()).toEqual(['one', 'two']);
+  pointer(window, 'pointerup', 20);
+  expect(ids()).toEqual(['new', 'one', 'two']);
+  drag();
+  const before = rows();
+  dispose();
+  expect(rows()).toEqual(before);
+  expect(rows()[0]).toBe(before[0]);
+});
+test('confirming a delete on a ticked row while another slides out unticks it at once', async () => {
+  await mountFiles('one', 'two', 'three');
+  click('[data-id="two"] .check');
+  click('[data-del="two"]');
+  swipeRow('one');
+  await vi.advanceTimersByTimeAsync(150);
+  click('[data-confirm="two"]');
+  const two = document.querySelector('[data-id="two"]')!;
+  expect(two.classList.contains('ghost')).toBe(true);
+  expect(two.classList.contains('selected')).toBe(false);
+  expect(two.querySelector<HTMLInputElement>('.check')!.checked).toBe(false);
+});
+test('an Inbox row whose delete finishes during a swipe cannot be selected again', async () => {
+  const { list } = await mountFiles('one', 'two', 'three');
+  const count = () => document.querySelector('#sel-count')?.textContent;
+  click('[data-del="two"]');
+  click('[data-confirm="two"]');
+  await vi.advanceTimersByTimeAsync(3800);
+  swipeRow('one');
+  await vi.advanceTimersByTimeAsync(150);
+  list('one', 'three');
+  await vi.advanceTimersByTimeAsync(110);
+  expect(ids()).toEqual(['one', 'two', 'three']);
+  expect(document.querySelector('[data-id="two"] .m-quiet')).not.toBeNull();
+  const two = document.querySelector<HTMLInputElement>(
+    '[data-id="two"] .check',
+  )!;
+  click('#select-all');
+  expect(count()).toBe('1');
+  expect(two.checked).toBe(false);
+  two.click();
+  expect(two.checked).toBe(false);
+  await vi.advanceTimersByTimeAsync(200);
+  expect(ids()).toEqual(['one', 'three']);
+  expect(count()).toBe('1');
+});
 test('on touch, a quick second tap on a row paints from it; a slow one or a button tap first does not', async () => {
   vi.useFakeTimers();
   await mount();

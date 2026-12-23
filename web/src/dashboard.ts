@@ -247,10 +247,12 @@ export async function createDashboard(
   });
   const hidden = (id: string) => !!deletes.get(id)?.bulk;
   const counting = deletes.has;
-  const selectable = () =>
-    [...root.querySelectorAll<HTMLElement>('#groups .row')]
+  const selectable = () => {
+    const live = new Set(shelf.files.map((f) => f.id));
+    return [...root.querySelectorAll<HTMLElement>('#groups .row')]
       .map((row) => row.dataset.id!)
-      .filter((id) => !counting(id));
+      .filter((id) => live.has(id) && !counting(id));
+  };
   const downloads = new Set<() => void>();
   cleanups.push(() => {
     deletes.destroy();
@@ -460,6 +462,7 @@ export async function createDashboard(
     );
     el.classList.toggle('ghost', counting(f.id));
     acts.replaceWith(fresh.querySelector('.acts')!);
+    syncRow(el);
   }
   function drawInbox() {
     const before = preview.snapshot();
@@ -541,12 +544,13 @@ export async function createDashboard(
       .find((el) => el.dataset.key === key)
       ?.focus();
   }
+  function syncRow(row: HTMLElement) {
+    const on = sel.ids.has(row.dataset.id!);
+    row.classList.toggle('selected', on);
+    row.querySelector<HTMLInputElement>('.check')!.checked = on;
+  }
   function syncRows() {
-    for (const row of root.querySelectorAll<HTMLElement>('#groups .row')) {
-      const on = sel.ids.has(row.dataset.id!);
-      row.classList.toggle('selected', on);
-      row.querySelector<HTMLInputElement>('.check')!.checked = on;
-    }
+    root.querySelectorAll<HTMLElement>('#groups .row').forEach(syncRow);
     const state = sel.allState(selectable()),
       all = $<HTMLInputElement>('#select-all');
     all.checked = state === 'all';
@@ -648,7 +652,11 @@ export async function createDashboard(
       row = t.closest<HTMLElement>('.row');
     if (!row) return;
     const id = row.dataset.id!,
-      f = shelf.files.find((f) => f.id === id)!;
+      f = shelf.files.find((f) => f.id === id);
+    if (!f) {
+      e.preventDefault();
+      return;
+    }
     if (t.closest('.lead')) {
       if (counting(id) || !t.matches('.check')) e.preventDefault();
       if (!counting(id)) sel.toggle(id, selectable(), e.shiftKey);
