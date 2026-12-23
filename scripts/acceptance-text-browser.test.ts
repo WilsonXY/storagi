@@ -1343,6 +1343,11 @@ test('text moves between two browser devices using the actual authenticated serv
     await navigate(sender, 'text');
     await sender.locator('#text-draft').fill('Synthetic scroll proof');
     await sender.locator('#text-send').click();
+    await sender.waitForFunction(
+      () =>
+        (document.querySelector('#text-draft') as HTMLTextAreaElement).value ===
+        '',
+    );
     await sender.locator('#text-error').waitFor({ state: 'hidden' });
     await sender.evaluate(async () => {
       const session = await (await fetch('/api/session')).json();
@@ -1435,7 +1440,9 @@ test('text moves between two browser devices using the actual authenticated serv
             ),
           ),
         );
-      await sender.clock.pauseAt(await sender.evaluate(() => Date.now() + 100));
+      await sender.clock.pauseAt(
+        await sender.evaluate(() => Date.now() + 10_000),
+      );
       await Promise.all([refreshed(), sender.locator('#refresh').click()]);
       await sender.locator('#fresh.busy').waitFor({ state: 'detached' });
       let gets = 0;
