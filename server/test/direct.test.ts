@@ -32,20 +32,16 @@ type ClientChannel = {
 async function createOffer(pc: PeerConnection): Promise<string> {
   if (pc.gatheringState() === 'complete' && pc.localDescription()?.sdp)
     return pc.localDescription()!.sdp;
-  return new Promise<string>((resolve, reject) => {
-    const timer = setTimeout(
-      () => reject(new Error('Client ICE gathering timeout')),
-      15000,
-    );
+  const gathered = new Promise<string>((resolve, reject) => {
     pc.onGatheringStateChange((state) => {
       if (state === 'complete') {
-        clearTimeout(timer);
         const desc = pc.localDescription();
         if (desc?.sdp) resolve(desc.sdp);
         else reject(new Error('Missing local SDP'));
       }
     });
   });
+  return promptly(gathered, 'Client ICE gathering timeout');
 }
 
 async function connectDirect(f: F): Promise<ClientChannel> {
@@ -72,7 +68,6 @@ async function connectDirect(f: F): Promise<ClientChannel> {
       pc.close();
     } catch {}
   };
-  let openTimer: ReturnType<typeof setTimeout> | undefined;
   try {
     const queue: (string | Buffer)[] = [];
     const waiters: ((msg: string | Buffer) => void)[] = [];
@@ -88,18 +83,8 @@ async function connectDirect(f: F): Promise<ClientChannel> {
       else queue.push(item);
     });
     const opened = new Promise<void>((resolve, reject) => {
-      openTimer = setTimeout(
-        () => reject(new Error('DataChannel open timeout')),
-        15000,
-      );
-      dc.onOpen(() => {
-        clearTimeout(openTimer);
-        resolve();
-      });
-      dc.onError((err) => {
-        clearTimeout(openTimer);
-        reject(new Error(err));
-      });
+      dc.onOpen(resolve);
+      dc.onError((err) => reject(new Error(err)));
     });
     const offerSdp = await createOffer(pc);
     const response = await f.request('/api/direct/offer', {
@@ -110,21 +95,15 @@ async function connectDirect(f: F): Promise<ClientChannel> {
     assert.equal(response.status, 200, await response.clone().text());
     const { sdp: answerSdp } = (await response.json()) as { sdp: string };
     pc.setRemoteDescription(answerSdp, 'answer');
-    await opened;
+    await promptly(opened, 'DataChannel open timeout');
     const nextMessage = (): Promise<string | Buffer> => {
       const queued = queue.shift();
       if (queued !== undefined) return Promise.resolve(queued);
       if (isClosed) return Promise.reject(new Error('Channel closed'));
-      return new Promise((resolve, reject) => {
-        const timer = setTimeout(
-          () => reject(new Error('Timed out waiting for message')),
-          15000,
-        );
-        waiters.push((msg) => {
-          clearTimeout(timer);
-          resolve(msg);
-        });
-      });
+      return promptly(
+        new Promise<string | Buffer>((resolve) => waiters.push(resolve)),
+        'Timed out waiting for message',
+      );
     };
     const nextControl = async (): Promise<Record<string, unknown>> => {
       const msg = await nextMessage();
@@ -140,7 +119,6 @@ async function connectDirect(f: F): Promise<ClientChannel> {
       close,
     };
   } catch (error) {
-    clearTimeout(openTimer);
     close();
     throw error;
   }

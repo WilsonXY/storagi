@@ -41,7 +41,7 @@ for (const retirement of ['delete', 'expiry'])
       const range = await promptly(
         f.request(download, {
           headers: { ...f.headers, range: 'bytes=1-4' },
-          signal: AbortSignal.timeout(10000),
+          signal: AbortSignal.timeout(20000),
         }),
         blocked,
       );

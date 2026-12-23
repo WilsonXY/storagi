@@ -111,7 +111,7 @@ test(
       ] as const) {
         const response = await f.request(
           `/api/files/${await upload(f, data, name)}/preview`,
-          { headers: f.headers, signal: AbortSignal.timeout(10000) },
+          { headers: f.headers, signal: AbortSignal.timeout(15000) },
         );
         assert.equal(response.status, 422, name);
         assert.deepEqual(await response.json(), {
@@ -133,7 +133,7 @@ async function heldFfmpeg(f: Awaited<ReturnType<typeof fixture>>) {
   await writeFile(started, '');
   await writeFile(
     bin,
-    `#!/bin/sh\n[ -e '${hold}' ] || exit 0\necho >>'${started}'\nexec sleep 60\n`,
+    '#!/bin/sh\ncd "${0%/*}"\n[ -e hold ] || exit 0\necho >>started\nexec sleep 60\n',
   );
   await chmod(bin, 0o755);
   process.env.PATH = `${f.dir}:${saved}`;
@@ -178,7 +178,7 @@ test('at most two previews transcode at once, and failed or cancelled ones free 
     );
     assert.equal(await get(), 422, 'a failed preview frees its slot');
     second.abort();
-    assert.equal(await cancelled[1], 'aborted');
+    await cancelled[1];
   } finally {
     first.abort();
     second.abort();

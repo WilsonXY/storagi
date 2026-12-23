@@ -23,9 +23,9 @@ Not taken: #63 and #64 (scripts that run only by hand, outside CI), #66 (it woul
 
 ## Decisions
 
-- **`allowInsecureRequests` is not needed (#60).** In the installed openid-client 6.8.8 it only sets `tlsOnly = false`, and `tlsOnly` is only passed on as oauth4webapi's `allowInsecureRequests` for requests the library sends. `authorizationCodeGrant` reads the callback URL's parameters with `validateAuthResponse` and uses the rest of the URL as `redirect_uri`; neither step checks its protocol.
+- **`allowInsecureRequests` is not needed (#60).** In the installed openid-client 6.8.8 it only sets `tlsOnly = false`, which lifts the HTTPS check on requests the library sends and on the provider endpoints it builds login and logout URLs from. Google's endpoints are all HTTPS. `authorizationCodeGrant` reads the callback URL's parameters with `validateAuthResponse` and uses the rest of the URL as `redirect_uri`; neither step checks its protocol.
 - **One wait limit, 15 seconds.** `server/test/waits.ts` holds `until`, `untilWritten` and `promptly` (moved from the download test). They return as soon as the condition holds, so the limit costs time only when a test fails. No injected clocks or serial groups were needed.
-- **The 15 s limit stays below ffmpeg's own 20 s limit**, so a cancelled preview that is not killed still fails its test.
+- **The 15 s limit stays below the server's own 20 s limit on ffmpeg**, so a cancelled preview that is not killed still fails its test. The 20 s start a little earlier, so a machine that needs more than 5 s for the steps between could miss that fault, but would not fail a working server.
 - **Left alone:** `delay(20)` twice in `interruption.test.ts` and `delay(50)` in `download-lifecycle.test.ts`, which show that something does not happen, and the lock-drain limits from stage 295.
 
 ## Changes
@@ -34,7 +34,7 @@ Not taken: #63 and #64 (scripts that run only by hand, outside CI), #66 (it woul
 - `server/src/enroll.ts`: `allowInsecureRequests` is gone.
 - `server/test/preview.test.ts`: the stand-in ffmpeg blocks until the test lets go, instead of sleeping for one second, so the test waits for real states. One new test runs two apps side by side.
 - `server/test/enroll.test.ts`: new test that enrollment never sends the code to an `http://` token endpoint.
-- `server/test/interruption.test.ts`, `direct.test.ts`, `download-lifecycle.test.ts`: the nine one-second polls use the shared waits. In `direct.test.ts` the 2, 3 and 5 second limits on things that should happen became 15 or 20 seconds. Its three polls also fail now when the bytes never arrive; before, they carried on silently.
+- `server/test/interruption.test.ts`, `direct.test.ts`, `download-lifecycle.test.ts`: the nine one-second polls use the shared waits. In `direct.test.ts` the 2, 3 and 5 second limits on things that should happen now use `promptly` or a 20 second request limit; the two remaining 10 second request limits, in `download-lifecycle.test.ts` and `preview.test.ts`, became 20 and 15 seconds. Its three polls also fail now when the bytes never arrive; before, they carried on silently.
 - The idle-timeout test had a second race: its shortened 100 ms timer ran while the test was still deleting the file. The timer now starts after the check that the quota is still held.
 - [ADR 0015](../adr/0015-shell-and-os-behaviour-the-scripts-rely-on.md) names the shared waits.
 
