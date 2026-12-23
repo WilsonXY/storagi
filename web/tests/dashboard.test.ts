@@ -41,7 +41,9 @@ function service() {
         JSON.stringify(
           String(url) === '/api/session'
             ? { authenticated: true, csrfToken: 'test-csrf' }
-            : listing,
+            : String(url) === '/api/files/delete'
+              ? { failed: [] }
+              : listing,
         ),
         { status: String(url) === '/api/files' ? status : 200 },
       ),
@@ -462,6 +464,8 @@ test('bulk deletion commits every copy in one request after the grace period', a
   expect(bulkDeletes(api.fetcher).map((c) => c.ids)).toEqual([
     ['new-id', 'old-id'],
   ]);
+  expect(bulkDeletes(api.fetcher)[0].init.keepalive).toBe(false);
+  expect(document.querySelector('#notice')).toBeNull();
   expect(deletes(api.fetcher)).toEqual([]);
 });
 

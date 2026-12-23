@@ -39,7 +39,9 @@ export function deleteQueue({
     let failed: Promise<string[]> | undefined;
     return async (id: string) => {
       if (!together.has(id)) return remove(id);
-      failed ??= removeMany!(ids);
+      failed ??= removeMany!(ids).catch((error: Error) => {
+        throw new Error(error.message);
+      });
       if ((await failed).includes(id)) throw undefined;
     };
   }

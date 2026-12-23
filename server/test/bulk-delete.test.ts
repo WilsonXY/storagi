@@ -68,6 +68,41 @@ test('a file that cannot be deleted is reported and does not stop the rest', asy
   }
 });
 
+test('a bulk delete removes a partial upload and releases its reservation', async () => {
+  const f = await fixture();
+  try {
+    const id = randomUUID();
+    f.app.storage.reserve(id, 'partial.bin', 50);
+    await writeFile(path.join(f.app.storage.filesDir, id), 'part');
+    assert.equal(f.app.storage.usage().reservedBytes, 50);
+    assert.deepEqual(await (await post(f, { ids: [id] })).json(), {
+      failed: [],
+    });
+    assert.deepEqual(left(f), []);
+    assert.equal(f.app.storage.usage().reservedBytes, 0);
+  } finally {
+    await f.close();
+  }
+});
+
+test('signing out partway through keeps the files not yet deleted', async () => {
+  const f = await fixture();
+  try {
+    const [first, second] = [await add(f), await add(f)];
+    const get = f.app.storage.get;
+    f.app.storage.get = function (id) {
+      f.app.storage.db.prepare('DELETE FROM sessions').run();
+      return get.call(this, id);
+    };
+    assert.deepEqual(await (await post(f, { ids: [first, second] })).json(), {
+      failed: [second],
+    });
+    assert.deepEqual(left(f), [second]);
+  } finally {
+    await f.close();
+  }
+});
+
 test('a bulk delete refuses malformed bodies and ids without deleting anything', async () => {
   const f = await fixture();
   try {

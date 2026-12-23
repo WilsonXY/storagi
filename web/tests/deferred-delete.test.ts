@@ -110,6 +110,16 @@ test('a flush whose one request fails restores every item', async () => {
   expect(deletes.has('a')).toBe(false);
 });
 
+test('a 404 for the whole request is a failure, not proof that every item is gone', async () => {
+  const { deletes, done } = setup(undefined, async () => {
+    throw failure(404);
+  });
+  deletes.queue(['a', 'b'], { done });
+  deletes.flush();
+  await vi.advanceTimersByTimeAsync(0);
+  expect(done).toHaveBeenCalledExactlyOnceWith([], expect.any(Error));
+});
+
 test('flush keeps its one request within the 64 KiB keepalive limit and deletes the rest one by one', () => {
   const sent: string[][] = [];
   const { deletes, remove } = setup(undefined, async (ids) => {
