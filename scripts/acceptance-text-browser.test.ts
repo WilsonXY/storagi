@@ -1101,6 +1101,60 @@ test('text moves between two browser devices using the actual authenticated serv
       1,
       'Undo restores text',
     );
+    const touchDrag = async (
+      from: [number, number],
+      to: [number, number],
+      hold = async () => {},
+    ) => {
+      const send = (type: string, touchPoints: { x: number; y: number }[]) =>
+        cdp.send('Input.dispatchTouchEvent', { type, touchPoints });
+      await send('touchStart', [{ x: from[0], y: from[1] }]);
+      for (const px of [1, 3, 6])
+        await send('touchMove', [
+          { x: from[0] + px * Math.sign(to[0] - from[0]), y: from[1] },
+        ]);
+      for (let step = 1; step <= 8; step++)
+        await send('touchMove', [
+          {
+            x: from[0] + ((to[0] - from[0]) * step) / 8,
+            y: from[1] + ((to[1] - from[1]) * step) / 8,
+          },
+        ]);
+      await hold();
+      await send('touchEnd', []);
+      await settled(receiver);
+    };
+    const menu = receiver.locator('#sheet');
+    for (const target of ['.text-card pre', '.text-card-actions', '.top']) {
+      const box = await receiver.locator(target).first().boundingBox();
+      const y = box.y + box.height / 2;
+      await touchDrag([30, y], [250, y + 10], async () => {
+        await receiver
+          .waitForFunction(
+            () =>
+              Math.abs(
+                document.querySelector('#sheet')!.getBoundingClientRect().left +
+                  170,
+              ) < 2,
+            undefined,
+            { timeout: 3000 },
+          )
+          .catch(() =>
+            assert.fail(`menu does not follow the finger from ${target}`),
+          );
+        await receiver.screenshot({
+          path: path.join(artifacts, 'menu-drag-390.png'),
+        });
+      });
+      assert.equal((await menu.boundingBox()).x, 0, `opens from ${target}`);
+      await touchDrag([350, 500], [120, 510]);
+      assert.equal(await menu.isVisible(), false, 'dragging left closes it');
+    }
+    assert.equal(
+      await receiver.locator('[data-text-undo]').isVisible(),
+      false,
+      'menu drags delete nothing',
+    );
     await receiver.evaluate(() =>
       localStorage.setItem('storagi.gestures', 'off'),
     );

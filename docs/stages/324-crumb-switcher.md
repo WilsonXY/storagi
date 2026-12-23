@@ -28,6 +28,7 @@ Run through `remote-run.sh` on the cloud box:
 - `npm run check`: exit 0.
 - Chromium on the local demo at 320, 360, 390, 728 and 860 px: the title opens the menu; choosing, pressing outside, Escape and the keyboard work; no page errors. At 861 and 1440 px the button is absent.
 - Header width compared with the old layout at 320, 360 and 390 px: never wider.
+- After merging `main` at `40d39ed` ([menu drag](324-menu-drag.md), one conflict in `web/src/dashboard.ts`, both sides kept), on the cloud box: comments 8, web 282, server 97, CLI 19, HTTP acceptance 11, deploy 155, type checks and builds pass. The Text browser test failed once and then passed five times: its wait for the pond at line 335, older than either branch, is a string that the page's security policy refuses to evaluate again when the pond is not painted at the first look. In Chromium with touch input at 390 px, dragging the phone menu open from the title, an option or the page closes the breadcrumb menu, and a short drag leaves the title working.
 
 ## Findings and limitations
 

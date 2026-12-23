@@ -3100,3 +3100,214 @@ test('direct download closing right after the final byte finishes cleanly withou
       .showSaveFilePicker;
   }
 });
+
+const drag = (
+  from: string,
+  steps: [number, number][],
+  { release = 'pointerup', type = 'touch', x = 40, isPrimary = true } = {},
+) => {
+  const fire = (target: EventTarget, name: string, dx = 0, dy = 0) =>
+    target.dispatchEvent(
+      Object.assign(
+        new MouseEvent(name, {
+          bubbles: true,
+          button: 0,
+          clientX: x + dx,
+          clientY: 300 + dy,
+        }),
+        { pointerId: isPrimary ? 1 : 2, pointerType: type, isPrimary },
+      ),
+    );
+  const target = document.querySelector(from)!;
+  fire(target, 'pointerdown');
+  for (const [dx, dy] of steps) fire(window, 'pointermove', dx, dy);
+  const [dx, dy] = steps.at(-1)!;
+  if (release) fire(window, release, dx, dy);
+};
+const sheet = () => document.querySelector<HTMLElement>('#sheet')!;
+const phone = async () => {
+  vi.stubGlobal('innerWidth', 390);
+  await mount();
+};
+test('on a phone, dragging right opens the menu under the finger and dragging left closes it', async () => {
+  await phone();
+  drag(
+    '[data-id="new-id"] .name',
+    [
+      [20, 2],
+      [200, 4],
+    ],
+    {
+      release: '',
+    },
+  );
+  expect(sheet().hidden).toBe(false);
+  expect(sheet().style.transform).toBe('translateX(-190px)');
+  expect(document.querySelector('#sheet-slot .nav')).not.toBeNull();
+  drag('.pond-zone', [[200, 4]]);
+  expect(sheet().hidden, 'a second finger cancels').toBe(true);
+
+  drag('.pond-zone', [
+    [20, 2],
+    [200, 4],
+  ]);
+  expect(sheet().hidden).toBe(false);
+  expect(sheet().style.transform).toBe('');
+  expect(document.activeElement?.id).toBe('sheet');
+  expect(
+    document.querySelector('#menu-btn')!.getAttribute('aria-expanded'),
+  ).toBe('true');
+
+  drag(
+    '#sheet .nav',
+    [
+      [-20, 2],
+      [-200, 4],
+    ],
+    { x: 350 },
+  );
+  expect(sheet().hidden).toBe(true);
+  expect(document.querySelector('#side .nav')).not.toBeNull();
+});
+test('a menu drag that is short, vertical, cancelled or taken back changes nothing', async () => {
+  vi.useFakeTimers();
+  await phone();
+  const slow = (from: string, sign: number, open: boolean) => {
+    for (const [steps, release] of [
+      [[[30 * sign, 0]], 'pointerup'],
+      [
+        [
+          [10 * sign, 40],
+          [200 * sign, 60],
+        ],
+        'pointerup',
+      ],
+      [[[200 * sign, 0]], 'pointercancel'],
+      [
+        [
+          [200 * sign, 0],
+          [10 * sign, 0],
+        ],
+        'pointerup',
+      ],
+    ] as [[number, number][], string][]) {
+      drag(from, steps, { release });
+      expect(sheet().hidden, `${steps} ${release}`).toBe(!open);
+      expect(sheet().style.transform).toBe('');
+    }
+  };
+  slow('.pond-zone', 1, false);
+  click('#menu-btn');
+  slow('#sheet .nav', -1, true);
+});
+test('a quick flick is enough for the menu; the same distance held is not', async () => {
+  vi.useFakeTimers();
+  await phone();
+  drag('.pond-zone', [[60, 0]], { release: '' });
+  vi.advanceTimersByTime(600);
+  window.dispatchEvent(
+    Object.assign(new MouseEvent('pointerup', { clientX: 100, clientY: 300 }), {
+      pointerId: 1,
+      pointerType: 'touch',
+    }),
+  );
+  expect(sheet().hidden).toBe(true);
+  drag('.pond-zone', [[60, 0]]);
+  expect(sheet().hidden).toBe(false);
+});
+test('menu drags leave checkboxes, fields, mouse, wide screens and the gesture switch alone', async () => {
+  await phone();
+  const right: [number, number][] = [
+    [20, 2],
+    [200, 4],
+  ];
+  drag('[data-id="new-id"] .lead input', right);
+  expect(sheet().hidden).toBe(false);
+  expect(document.querySelector('#sel-count')?.textContent).toBe('0');
+  click('#sheet-close');
+  drag('[data-id="new-id"] .lead', [[2, 40]]);
+  expect(document.querySelector('#sel-count')?.textContent).not.toBe('0');
+  expect(sheet().hidden).toBe(true);
+  drag('#search', right);
+  expect(sheet().hidden).toBe(true);
+  drag('.pond-zone', right, { type: 'mouse' });
+  expect(sheet().hidden).toBe(true);
+  vi.stubGlobal('innerWidth', 1000);
+  drag('.pond-zone', right);
+  expect(sheet().hidden).toBe(true);
+  vi.stubGlobal('innerWidth', 390);
+  localStorage.setItem('storagi.gestures', 'off');
+  try {
+    drag('.pond-zone', right);
+    expect(sheet().hidden).toBe(true);
+  } finally {
+    localStorage.removeItem('storagi.gestures');
+  }
+});
+test('a second finger or selected text never starts a menu drag', async () => {
+  await phone();
+  const right: [number, number][] = [
+    [20, 2],
+    [200, 4],
+  ];
+  drag('.pond-zone', [[0, 40]], { release: '' });
+  drag('.pond-zone', right, { isPrimary: false });
+  expect(sheet().hidden).toBe(true);
+  const text = document.querySelector('#gesture-desc')!;
+  window.getSelection()!.selectAllChildren(text);
+  drag('.pond-zone', right);
+  expect(sheet().hidden).toBe(true);
+  window.getSelection()!.removeAllRanges();
+  drag('.pond-zone', right);
+  expect(sheet().hidden).toBe(false);
+});
+test('text left selected on the page does not stop a drag from closing the menu', async () => {
+  await phone();
+  click('#menu-btn');
+  window
+    .getSelection()!
+    .selectAllChildren(document.querySelector('#gesture-desc')!);
+  drag('#sheet .nav', [[-200, 4]], { x: 350 });
+  expect(sheet().hidden).toBe(true);
+  window.getSelection()!.removeAllRanges();
+});
+test('a pinch-zoomed page pans freely instead of dragging the menu', async () => {
+  const viewport = Object.assign(new EventTarget(), { scale: 2 });
+  vi.stubGlobal('visualViewport', viewport);
+  await phone();
+  const app = document.querySelector('#shelf-app')!;
+  expect(app.classList.contains('zoomed'), 'zoomed before mount').toBe(true);
+  const zoom = (scale: number) => {
+    viewport.scale = scale;
+    viewport.dispatchEvent(new Event('resize'));
+  };
+  zoom(2);
+  expect(app.classList.contains('zoomed')).toBe(true);
+  drag('.pond-zone', [[200, 4]]);
+  expect(sheet().hidden).toBe(true);
+  zoom(1);
+  expect(app.classList.contains('zoomed')).toBe(false);
+  drag('.pond-zone', [[200, 4]]);
+  expect(sheet().hidden).toBe(false);
+});
+test('tapping the menu button while a menu drag snaps back opens the menu once', async () => {
+  await phone();
+  let settle = () => {};
+  const finished = new Promise<void>((resolve) => (settle = resolve));
+  sheet().animate = vi.fn(() => ({ finished }) as unknown as Animation);
+  vi.stubGlobal('matchMedia', () => ({ matches: false }));
+  drag('.pond-zone', [[30, 0]]);
+  click('#menu-btn');
+  settle();
+  await tick();
+  expect(sheet().hidden).toBe(false);
+  expect(document.querySelector('#sheet-slot')!.textContent).not.toContain(
+    'null',
+  );
+});
+test('a sideways drag from a checkbox still selects on a wide touch screen', async () => {
+  await mount();
+  vi.stubGlobal('innerWidth', 1000);
+  drag('[data-id="new-id"] .lead input', [[20, 2]]);
+  expect(document.querySelector('#sel-count')?.textContent).not.toBe('0');
+});
