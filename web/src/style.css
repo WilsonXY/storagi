@@ -1723,6 +1723,8 @@ body.painting * {
   inset: 0;
   z-index: 40;
   background: var(--ground);
+  box-shadow: 1px 0 0 var(--control);
+  outline: none;
 }
 .sheet-inner {
   display: flex;
@@ -1803,6 +1805,11 @@ body.painting * {
 @media (max-width: 860px) {
   :root {
     --gut: 16px;
+  }
+  .app.gestures:not(.zoomed),
+  .app.gestures:not(.zoomed) .text-card pre,
+  .app.gestures:not(.zoomed) .retention-options {
+    touch-action: pan-y pinch-zoom;
   }
   .app {
     grid-template-columns: minmax(0, 1fr);

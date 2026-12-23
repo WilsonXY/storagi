@@ -27,7 +27,7 @@ import { KoiPond, orbitLoader } from './koi';
 import { esc, blocks, blockCount, createToast } from './ui';
 import { createTextShelf } from './text-shelf';
 import { createAgents } from './agents';
-import { rowGestures } from './gestures';
+import { menuDrag, rowGestures } from './gestures';
 import { createRequest, offline as isOffline } from './request';
 import {
   createDirectClient,
@@ -1228,17 +1228,32 @@ export async function createDashboard(
     if ($('#sheet').hidden) return;
     $('#side').append($('#sheet-slot .nav'), $('#sheet-slot .side-foot'));
     $('#sheet').hidden = true;
+    $('#sheet').style.transform = '';
     $('#menu-btn').setAttribute('aria-expanded', 'false');
   }
-  listen($('#menu-btn'), 'click', () => {
+  function showSheet() {
+    if (!$('#sheet').hidden) return;
     $('#sheet-slot').append($('#side .nav'), $('#side .side-foot'));
     $('#sheet').hidden = false;
     $('#menu-btn').setAttribute('aria-expanded', 'true');
+  }
+  listen($('#menu-btn'), 'click', () => {
+    showSheet();
+    $('#sheet').style.transform = '';
     $('#sheet-close').focus();
   });
   listen($('#sheet-close'), 'click', () => {
     closeSheet();
     $('#menu-btn').focus();
+  });
+  menuDrag({
+    app,
+    sheet: $('#sheet'),
+    busy: () => gestures.busy(),
+    show: showSheet,
+    hide: closeSheet,
+    opened: () => $('#sheet').focus(),
+    signal: events.signal,
   });
   listen(root, 'click', (e: MouseEvent) => {
     const b = (e.target as Element).closest<HTMLElement>(
