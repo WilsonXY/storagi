@@ -7,11 +7,14 @@ beforeEach(() => {
 afterEach(() => vi.useRealTimers());
 const failure = (status: number) =>
   Object.assign(new Error('gone'), { status });
-function setup(remove = vi.fn(async (_id: string) => {})) {
+function setup(
+  remove = vi.fn(async (_id: string) => {}),
+  removeMany?: (ids: string[]) => Promise<string[]>,
+) {
   const render = vi.fn(),
     tick = vi.fn(),
     done = vi.fn();
-  const deletes = deleteQueue({ remove, render, tick });
+  const deletes = deleteQueue({ remove, removeMany, render, tick });
   return { deletes, remove, render, tick, done };
 }
 
@@ -76,6 +79,74 @@ test('flush sends every delete still in its grace at once, ending the grace', as
   await vi.advanceTimersByTimeAsync(10_000);
   expect(remove).toHaveBeenCalledTimes(3);
   expect(tick).not.toHaveBeenCalled();
+});
+
+test('flush asks removeMany once for every pending batch and gives each its own result', async () => {
+  const remove = vi.fn(async (_id: string) => {}),
+    removeMany = vi.fn(async (_ids: string[]) => ['b']);
+  const deletes = deleteQueue({ remove, removeMany, render: vi.fn() });
+  const single = vi.fn(),
+    bulk = vi.fn();
+  deletes.queue(['a'], { done: single });
+  deletes.queue(['b', 'c'], { bulk: true, done: bulk });
+  deletes.flush();
+  deletes.flush();
+  await vi.advanceTimersByTimeAsync(0);
+  expect(removeMany).toHaveBeenCalledExactlyOnceWith(['a', 'b', 'c']);
+  expect(remove).not.toHaveBeenCalled();
+  expect(single).toHaveBeenCalledExactlyOnceWith(['a'], undefined);
+  expect(bulk).toHaveBeenCalledExactlyOnceWith(['c'], expect.any(Error));
+});
+
+test('a flush whose one request fails restores every item', async () => {
+  const lost = new Error('Failed to fetch');
+  const { deletes, done } = setup(undefined, async () => {
+    throw lost;
+  });
+  deletes.queue(['a', 'b'], { done });
+  deletes.flush();
+  await vi.advanceTimersByTimeAsync(0);
+  expect(done).toHaveBeenCalledExactlyOnceWith([], lost);
+  expect(deletes.has('a')).toBe(false);
+});
+
+test('a 404 for the whole request is a failure, not proof that every item is gone', async () => {
+  const { deletes, done } = setup(undefined, async () => {
+    throw failure(404);
+  });
+  deletes.queue(['a', 'b'], { done });
+  deletes.flush();
+  await vi.advanceTimersByTimeAsync(0);
+  expect(done).toHaveBeenCalledExactlyOnceWith([], expect.any(Error));
+});
+
+test('flush keeps its one request within the 64 KiB keepalive limit and deletes the rest one by one', () => {
+  const sent: string[][] = [];
+  const { deletes, remove } = setup(undefined, async (ids) => {
+    sent.push(ids);
+    return [];
+  });
+  const ids = Array.from({ length: 1605 }, () => crypto.randomUUID());
+  deletes.queue(ids, { bulk: true });
+  deletes.flush();
+  expect(sent).toEqual([ids.slice(0, 1600)]);
+  expect(JSON.stringify({ ids: sent[0] }).length).toBeLessThan(64 * 1024);
+  expect(remove.mock.calls.map(([id]) => id)).toEqual(ids.slice(1600));
+});
+
+test('a bulk batch whose grace runs out is one request too, but a lone item is deleted on its own', async () => {
+  const removeMany = vi.fn(async (_ids: string[]) => ['b']);
+  const { deletes, remove, done } = setup(undefined, removeMany);
+  deletes.queue(['a', 'b'], { bulk: true, done });
+  deletes.queue(['c']);
+  await vi.advanceTimersByTimeAsync(4000);
+  expect(removeMany).toHaveBeenCalledExactlyOnceWith(['a', 'b']);
+  expect(remove.mock.calls).toEqual([['c']]);
+  expect(done).toHaveBeenCalledExactlyOnceWith(['a'], expect.any(Error));
+  deletes.queue(['d']);
+  deletes.flush();
+  expect(removeMany).toHaveBeenCalledOnce();
+  expect(remove.mock.calls).toEqual([['c'], ['d']]);
 });
 
 test('a 404 or 410 means the item is already gone, so it counts as deleted', async () => {

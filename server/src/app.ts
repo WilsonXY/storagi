@@ -18,6 +18,7 @@ import {
   previewKind,
   type AgentListing,
   type FileListing,
+  type FilesDeleted,
   type PairingApproved,
   type Scope,
   type SessionInfo,
@@ -572,7 +573,30 @@ export async function createApp(config: Config, options: AppOptions = {}) {
     });
     if (send) await send();
   }
-  const UPLOAD = new RegExp(`^/api/uploads(?:/${ID})?$`),
+  async function deleteFiles({ req, res, limit, recheck }: Call) {
+    const body = await readJSON(req, limit, 'file delete'),
+      ids = (body as { ids?: unknown } | null)?.ids;
+    if (
+      !Array.isArray(ids) ||
+      !ids.every((id) => typeof id === 'string' && FILE_ID.test(id))
+    )
+      throw new HttpError(400, 'Send an object containing file ids');
+    recheck();
+    const unique: string[] = [...new Set(ids)];
+    const results = await Promise.allSettled(
+      unique.map((id) =>
+        locks.with(id, async () => {
+          recheck();
+          if (storage.get(id)) await transfers.remove(id);
+        }),
+      ),
+    );
+    json(res, 200, {
+      failed: unique.filter((_, i) => results[i].status === 'rejected'),
+    } satisfies FilesDeleted);
+  }
+  const FILE_ID = new RegExp(`^${ID}$`),
+    UPLOAD = new RegExp(`^/api/uploads(?:/${ID})?$`),
     TEXT = new RegExp(`^/api/texts/${ID}$`);
   const routes: Route[] = [
     {
@@ -767,6 +791,13 @@ export async function createApp(config: Config, options: AppOptions = {}) {
       access: 'files:read',
       handle: ({ res, url }) =>
         json(res, 200, listFiles(url.searchParams.get('q') || '')),
+    },
+    {
+      method: ['POST'],
+      path: '/api/files/delete',
+      access: 'owner',
+      limit: 64 * 1024,
+      handle: deleteFiles,
     },
     {
       method: ['GET'],

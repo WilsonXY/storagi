@@ -1,4 +1,5 @@
 export const GRACE_SECONDS = 4;
+const REQUEST_IDS = 1600;
 export type DeleteState = {
   state: 'confirm' | 'deleted' | 'deleting';
   left: number;
@@ -14,11 +15,13 @@ type Batch = {
 };
 export function deleteQueue({
   remove,
+  removeMany,
   render,
   tick = () => render(),
   grace = GRACE_SECONDS * 1000,
 }: {
   remove: (id: string) => Promise<unknown>;
+  removeMany?: (ids: string[]) => Promise<string[]>;
   render: () => void;
   tick?: (ids: string[], seconds: number) => void;
   grace?: number;
@@ -30,15 +33,25 @@ export function deleteQueue({
     clearInterval(batch.timer);
     batch.timer = undefined;
   };
-  async function commit(batch: Batch) {
+  function sender(all: string[]) {
+    const ids = all.slice(0, REQUEST_IDS),
+      together = new Set(removeMany && ids.length > 1 ? ids : []);
+    let failed: Promise<string[]> | undefined;
+    return async (id: string) => {
+      if (!together.has(id)) return remove(id);
+      failed ??= removeMany!(ids).catch((error: Error) => {
+        throw new Error(error.message);
+      });
+      if ((await failed).includes(id)) throw undefined;
+    };
+  }
+  async function commit(batch: Batch, send = sender(batch.ids)) {
     if (!batch.timer) return;
     stop(batch);
     batch.left = 0;
     if (!batch.bulk) render();
     if (dead) return;
-    const results = await Promise.allSettled(
-      batch.ids.map(async (id) => remove(id)),
-    );
+    const results = await Promise.allSettled(batch.ids.map(send));
     if (dead) return;
     const removed: string[] = [];
     let error: unknown;
@@ -114,7 +127,9 @@ export function deleteQueue({
       return !!batch && undo(batch);
     },
     flush() {
-      for (const batch of new Set(batches.values())) void commit(batch);
+      const pending = [...new Set(batches.values())].filter((b) => b.timer),
+        send = sender(pending.flatMap((b) => b.ids));
+      for (const batch of pending) void commit(batch, send);
     },
     destroy() {
       dead = true;
