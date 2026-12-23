@@ -499,7 +499,9 @@ dialog.paste-confirm::backdrop {
   border-bottom: 1px solid var(--rule);
 }
 .menu-btn,
-.brand-top {
+.brand-top,
+.crumb-btn,
+.crumb-menu {
   display: none;
 }
 .crumb {
@@ -1842,7 +1844,67 @@ body.painting * {
     display: none;
   }
   .crumb {
+    position: relative;
+    height: 44px;
     font-size: 16px;
+  }
+  .crumb-btn {
+    display: grid;
+    margin-left: -6px;
+    color: var(--muted);
+  }
+  .crumb-btn::after {
+    content: '';
+    position: absolute;
+    inset: 0 -2px 0 6px;
+    border-radius: var(--radius-control);
+  }
+  .crumb-btn:focus-visible {
+    outline: none;
+  }
+  .crumb-btn:focus-visible::after {
+    outline: 2px solid var(--koi);
+    outline-offset: -2px;
+  }
+  .crumb-btn .i {
+    transition: transform 0.15s;
+  }
+  .crumb-btn[aria-expanded='true'] .i {
+    transform: rotate(180deg);
+  }
+  .crumb-menu {
+    position: absolute;
+    z-index: 1;
+    top: calc(100% + 4px);
+    left: 0;
+    display: grid;
+    gap: 2px;
+    width: 176px;
+    padding: 6px;
+    border-radius: var(--radius-card);
+    background: var(--raised);
+    box-shadow:
+      0 0 0 1px var(--border),
+      0 18px 40px -12px rgb(0 0 0 / 90%);
+    transform-origin: top left;
+    animation: pop-in 0.22s cubic-bezier(0.34, 1.4, 0.64, 1);
+  }
+  .crumb-menu a {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    height: 44px;
+    padding: 0 10px;
+    border-radius: var(--radius-control);
+    color: #bbbbbb;
+  }
+  .crumb-menu a:hover,
+  .crumb-menu .is-active {
+    background: var(--active);
+    color: var(--text);
+  }
+  .crumb-menu .i {
+    color: var(--faint);
   }
   .search {
     order: 5;
@@ -1864,6 +1926,12 @@ body.painting * {
   }
 }
 @media (max-width: 640px) {
+  .top {
+    gap: 2px;
+  }
+  .crumb {
+    gap: 6px;
+  }
   .retention-options button {
     height: 44px;
   }
@@ -2525,7 +2593,11 @@ body.selecting .toast {
 @media (prefers-reduced-motion: reduce) {
   .body,
   .details,
+  .crumb-btn .i,
   #nav-transfers {
     transition: none;
+  }
+  .crumb-menu {
+    animation: none;
   }
 }

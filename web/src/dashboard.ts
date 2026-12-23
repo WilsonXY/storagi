@@ -1134,9 +1134,7 @@ export async function createDashboard(
     texts.activate(!settings && app.dataset.tab === 'text');
     $('#settings').hidden = !settings;
     $('#nav-settings').classList.toggle('is-active', settings);
-    for (const item of root.querySelectorAll<HTMLElement>(
-      '.nav-item[data-tab="inbox"],.nav-item[data-tab="text"]',
-    )) {
+    for (const item of root.querySelectorAll<HTMLElement>('a[data-tab]')) {
       const selected =
         !settings &&
         (app.dataset.tab === 'text'
@@ -1231,6 +1229,16 @@ export async function createDashboard(
     $('#sheet').style.transform = '';
     $('#menu-btn').setAttribute('aria-expanded', 'false');
   }
+  function crumbMenu(open: boolean) {
+    const menu = $('#crumb-menu');
+    if (!open && menu.contains(document.activeElement)) $('#crumb-btn').focus();
+    menu.hidden = !open;
+    $('#crumb-btn').setAttribute('aria-expanded', String(open));
+  }
+  listen($('#crumb-btn'), 'click', () => crumbMenu($('#crumb-menu').hidden));
+  listen(document, 'focusin', (e: FocusEvent) => {
+    if (!(e.target as Element).closest('.crumb')) crumbMenu(false);
+  });
   function showSheet() {
     if (!$('#sheet').hidden) return;
     $('#sheet-slot').append($('#side .nav'), $('#side .side-foot'));
@@ -1263,6 +1271,7 @@ export async function createDashboard(
     e.preventDefault();
     const fromSheet = !$('#sheet').hidden;
     closeSheet();
+    crumbMenu(false);
     if (b.dataset.view) view(b.dataset.view);
     else if (b.id === 'nav-transfers') {
       if (b.getAttribute('aria-expanded') === 'true') {
@@ -1346,6 +1355,7 @@ export async function createDashboard(
   listen(document, 'pointerdown', (e: PointerEvent) => {
     if (!(e.target as Element).closest('#signout-pop,#sign-out'))
       closeSignout();
+    if (!(e.target as Element).closest('.crumb')) crumbMenu(false);
   });
   listen(window, 'keydown', (e: KeyboardEvent) => {
     if (!active || root.querySelector('dialog[open]')) return;
@@ -1364,6 +1374,7 @@ export async function createDashboard(
       !e.metaKey
     )
       $('#picker').click();
+    else if (e.key === 'Escape' && !$('#crumb-menu').hidden) crumbMenu(false);
     else if (e.key === 'Escape') {
       preview.dismiss();
       if (e.target === $('#search') && $<HTMLInputElement>('#search').value)
@@ -1412,6 +1423,7 @@ export async function createDashboard(
   panel(false);
   let wide = innerWidth >= 1180;
   listen(window, 'resize', () => {
+    if (innerWidth > 860) crumbMenu(false);
     if (wide === innerWidth >= 1180) return;
     wide = innerWidth >= 1180;
     if ($('#nav-transfers').getAttribute('aria-expanded') === 'true')

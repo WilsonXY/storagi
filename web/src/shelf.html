@@ -106,6 +106,32 @@
         <span class="muted">Shelf</span
         ><span class="faint" aria-hidden="true">/</span>
         <h1 id="page-title" tabindex="-1">Inbox</h1>
+        <button
+          type="button"
+          class="crumb-btn"
+          id="crumb-btn"
+          aria-label="Switch between Inbox and Text"
+          aria-expanded="false"
+          aria-controls="crumb-menu"
+        >
+          <svg class="i" viewBox="0 0 16 16" aria-hidden="true">
+            <path d="m4.5 6.5 3.5 3.5 3.5-3.5" />
+          </svg>
+        </button>
+        <div class="crumb-menu" id="crumb-menu" hidden>
+          <a href="#" data-tab="inbox"
+            ><svg class="i" viewBox="0 0 16 16" aria-hidden="true">
+              <path
+                d="M2 9.5V13h12V9.5M2 9.5 4 3h8l2 6.5M2 9.5h3.5l1 1.5h3l1-1.5H14"
+              /></svg
+            >Inbox</a
+          >
+          <a href="#text" data-tab="text"
+            ><svg class="i" viewBox="0 0 16 16" aria-hidden="true">
+              <path d="M3 3h10M8 3v10M5 13h6" /></svg
+            >Text</a
+          >
+        </div>
       </div>
       <label class="search"
         ><svg class="i" viewBox="0 0 16 16">

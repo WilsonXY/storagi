@@ -682,6 +682,12 @@ test('text moves between two browser devices using the actual authenticated serv
     await navigate(sender, 'transfers');
     assert.equal(await sender.locator('.top #nav-transfers').isVisible(), true);
     await navigate(sender, 'text');
+    await receiver.locator('#page-title').click({ force: true });
+    await receiver.locator('#crumb-menu a[data-tab="inbox"]').click();
+    await receiver.locator('#inbox').waitFor({ state: 'visible' });
+    await receiver.locator('#page-title').click({ force: true });
+    await receiver.locator('#crumb-menu a[data-tab="text"]').click();
+    await receiver.locator('#text-shelf').waitFor({ state: 'visible' });
     await receiver.locator('#menu-btn').click();
     await receiver.screenshot({
       path: path.join(artifacts, 'text-menu-390.png'),
