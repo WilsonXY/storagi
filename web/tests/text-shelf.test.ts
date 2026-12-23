@@ -9,6 +9,7 @@ const tick = async () => {
 };
 afterEach(() => {
   dispose();
+  delete (HTMLElement.prototype as { animate?: unknown }).animate;
   vi.useRealTimers();
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
@@ -986,4 +987,100 @@ test('confirmed deletion never steals composer focus during grace or a delayed r
   expect(document.querySelector('.text-card')).toBeNull();
   expect(document.activeElement).toBe(draft());
   expect(draft().value).toBe('Keep typing during the request');
+});
+
+const texts = (...ids: string[]) =>
+  ids.map((id) => ({
+    id,
+    text: `note ${id}`,
+    createdAt: new Date().toISOString(),
+    expiresAt: new Date(Date.now() + 86400000).toISOString(),
+  }));
+async function settling(dx: number, ...ids: string[]) {
+  vi.useFakeTimers();
+  Object.defineProperty(HTMLElement.prototype, 'animate', {
+    configurable: true,
+    value: () => ({ finished: new Promise((r) => setTimeout(r, 200)) }),
+  });
+  const mounted = mount();
+  mounted.setItems(texts(...ids));
+  mounted.shelf.activate(true);
+  await tick();
+  return {
+    ...mounted,
+    start: async () => {
+      swipe(dx);
+      await vi.advanceTimersByTimeAsync(1);
+    },
+  };
+}
+const inCard = (id: string, selector: string) =>
+  document.querySelector<HTMLElement>(`[data-id="${id}"] ${selector}`)!;
+const cards = () =>
+  [...document.querySelectorAll<HTMLElement>('.text-card')].map(
+    (card) => card.dataset.id,
+  );
+
+test('while a deleted Text row slides out, Delete, Cancel and Undo on another row show at once and keep focus', async () => {
+  const { start } = await settling(-180, 'one', 'two', 'three');
+  inCard('three', '[data-text-delete]').click();
+  inCard('three', '[data-text-confirm]').click();
+  await start();
+  inCard('two', '[data-text-delete]').click();
+  expect(inCard('two', '.text-delete-confirm').hidden).toBe(false);
+  expect(inCard('two', '[data-text-copy]').hidden).toBe(true);
+  expect(document.activeElement).toBe(inCard('two', '[data-text-cancel]'));
+  inCard('two', '[data-text-cancel]').click();
+  expect(inCard('two', '.text-delete-confirm').hidden).toBe(true);
+  expect(document.activeElement).toBe(inCard('two', '[data-text-delete]'));
+  inCard('three', '[data-text-undo]').focus();
+  inCard('three', '[data-text-undo]').click();
+  expect(inCard('three', '.text-deleted').hidden).toBe(true);
+  expect(document.activeElement).toBe(inCard('three', '[data-text-copy]'));
+  expect(inCard('one', '.text-deleted').hidden).toBe(true);
+  expect(inCard('one', '[data-text-delete]').hidden).toBe(false);
+  await vi.advanceTimersByTimeAsync(200);
+  expect(inCard('one', '.text-deleted').hidden).toBe(false);
+  expect(document.activeElement).toBe(inCard('three', '[data-text-copy]'));
+});
+
+test('a Text row springing back can be deleted before it stops', async () => {
+  const { start } = await settling(-30, 'one', 'two');
+  await start();
+  expect(inCard('one', '.text-delete-confirm').hidden).toBe(true);
+  inCard('one', '[data-text-delete]').click();
+  expect(inCard('one', '.text-delete-confirm').hidden).toBe(false);
+  expect(document.activeElement).toBe(inCard('one', '[data-text-cancel]'));
+  await vi.advanceTimersByTimeAsync(200);
+  expect(inCard('one', '.text-delete-confirm').hidden).toBe(false);
+});
+
+test('a refresh or an expiry during a Text swipe moves no row until the swipe settles', async () => {
+  const { shelf, setItems, start } = await settling(-30, 'one', 'two', 'three');
+  const [one, two] = texts('one', 'two');
+  two.expiresAt = new Date(Date.now() + 100).toISOString();
+  setItems([one, two, ...texts('three')]);
+  await shelf.refresh();
+  await start();
+  setItems([...texts('new'), one, two]);
+  await shelf.refresh();
+  await vi.advanceTimersByTimeAsync(150);
+  await shelf.refresh();
+  expect(cards()).toEqual(['one', 'two', 'three']);
+  await vi.advanceTimersByTimeAsync(100);
+  expect(cards()).toEqual(['new', 'one']);
+});
+
+test('a Text delete that finishes during a swipe never offers its buttons again', async () => {
+  const { start } = await settling(-180, 'one', 'two');
+  inCard('two', '[data-text-delete]').click();
+  inCard('two', '[data-text-confirm]').click();
+  await vi.advanceTimersByTimeAsync(3900);
+  await start();
+  await vi.advanceTimersByTimeAsync(110);
+  expect(cards()).toEqual(['one', 'two']);
+  expect(inCard('two', '[data-text-delete]').hidden).toBe(true);
+  expect(inCard('two', '.text-deleting').hidden).toBe(false);
+  await vi.advanceTimersByTimeAsync(200);
+  expect(cards()).toEqual(['one']);
 });

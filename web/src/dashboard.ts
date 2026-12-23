@@ -224,7 +224,6 @@ export async function createDashboard(
       budgetBytes: 0,
     },
     sort: Sort = null,
-    order: string[] = [],
     emptyMark = false,
     listed = false,
     bootingText = false;
@@ -248,7 +247,12 @@ export async function createDashboard(
   });
   const hidden = (id: string) => !!deletes.get(id)?.bulk;
   const counting = deletes.has;
-  const selectable = () => order.filter((id) => !counting(id));
+  const selectable = () => {
+    const live = new Set(shelf.files.map((f) => f.id));
+    return [...root.querySelectorAll<HTMLElement>('#groups .row')]
+      .map((row) => row.dataset.id!)
+      .filter((id) => live.has(id) && !counting(id));
+  };
   const downloads = new Set<() => void>();
   cleanups.push(() => {
     deletes.destroy();
@@ -444,11 +448,26 @@ export async function createDashboard(
       sort,
     );
   function renderInbox() {
-    if (!active || gestures?.busy()) return;
+    if (active) gestures.render();
+  }
+  function updateRow(el: HTMLElement) {
+    const f = shelf.files.find((f) => f.id === el.dataset.id),
+      acts = el.querySelector<HTMLElement>('.acts')!;
+    if (!f || hidden(f.id)) return;
+    if (acts.dataset.state === (deletes.get(f.id)?.state ?? '')) return;
+    const fresh = document.createElement('div');
+    fresh.innerHTML = row(
+      f,
+      shelf.files.some((x) => x !== f && x.name === f.name),
+    );
+    el.classList.toggle('ghost', counting(f.id));
+    acts.replaceWith(fresh.querySelector('.acts')!);
+    syncRow(el);
+  }
+  function drawInbox() {
     const before = preview.snapshot();
     const files = visible(),
       all = shelf.files.filter((f) => !hidden(f.id));
-    order = files.filter((f) => !counting(f.id)).map((f) => f.id);
     const focus = (document.activeElement as HTMLElement)?.dataset.key;
     const names = new Map<string, number>();
     for (const f of shelf.files)
@@ -518,19 +537,20 @@ export async function createDashboard(
           : state?.state === 'deleted'
             ? `<div class="morph"><span class="m-ok">✓ Deleted</span><button data-undo="${id}" data-key="u-${id}">Undo</button><span class="m-clock" data-clock="${id}">${state.left}s</span></div>`
             : `${expired ? '' : `<a class="icon-btn" href="/api/files/${encodeURIComponent(f.id)}/download" download data-dl="${id}" data-key="d-${id}" draggable="false" aria-label="Download ${n}" title="Download">${downIcon}</a>`}<button class="icon-btn" data-del="${id}" data-key="x-${id}" aria-label="Delete ${n}" title="Delete this copy">${trashIcon}</button>`;
-    return `<div class="row${counting(f.id) ? ' ghost' : ''}" data-id="${id}"><label class="lead"><input type="checkbox" class="check" data-key="c-${id}" aria-label="Select ${n}"></label><div class="name"><strong${expired || previewPref() === 'off' || !previewKind(f.name) ? ` title="${esc(f.name)}"` : ''}>${esc(base)}</strong>${duplicate ? `<span class="copy">copy ${esc(shortId(f.id))}</span>` : ''}</div><span class="cell type">${esc(type)}</span><span class="cell size">${bytes(f.size)}</span><span class="cell ${cls}">${exp}</span><span class="meta-phone">${type ? `<span>${esc(type)}</span>` : ''}<span class="size">${bytes(f.size)}</span><span class="${cls}">${exp}</span></span><div class="acts${state ? ' engaged' : ''}">${actions}</div></div>`;
+    return `<div class="row${counting(f.id) ? ' ghost' : ''}" data-id="${id}"><label class="lead"><input type="checkbox" class="check" data-key="c-${id}" aria-label="Select ${n}"></label><div class="name"><strong${expired || previewPref() === 'off' || !previewKind(f.name) ? ` title="${esc(f.name)}"` : ''}>${esc(base)}</strong>${duplicate ? `<span class="copy">copy ${esc(shortId(f.id))}</span>` : ''}</div><span class="cell type">${esc(type)}</span><span class="cell size">${bytes(f.size)}</span><span class="cell ${cls}">${exp}</span><span class="meta-phone">${type ? `<span>${esc(type)}</span>` : ''}<span class="size">${bytes(f.size)}</span><span class="${cls}">${exp}</span></span><div class="acts${state ? ' engaged' : ''}" data-state="${state?.state ?? ''}">${actions}</div></div>`;
   }
   function focusKey(key: string) {
     Array.from(root.querySelectorAll<HTMLElement>('[data-key]'))
       .find((el) => el.dataset.key === key)
       ?.focus();
   }
+  function syncRow(row: HTMLElement) {
+    const on = sel.ids.has(row.dataset.id!);
+    row.classList.toggle('selected', on);
+    row.querySelector<HTMLInputElement>('.check')!.checked = on;
+  }
   function syncRows() {
-    for (const row of root.querySelectorAll<HTMLElement>('#groups .row')) {
-      const on = sel.ids.has(row.dataset.id!);
-      row.classList.toggle('selected', on);
-      row.querySelector<HTMLInputElement>('.check')!.checked = on;
-    }
+    root.querySelectorAll<HTMLElement>('#groups .row').forEach(syncRow);
     const state = sel.allState(selectable()),
       all = $<HTMLInputElement>('#select-all');
     all.checked = state === 'all';
@@ -612,7 +632,8 @@ export async function createDashboard(
     order: selectable,
     engaged: (id) => !!deletes.get(id),
     remove: (id) => deleteFiles([id]),
-    render: renderInbox,
+    draw: drawInbox,
+    update: updateRow,
     signal: events.signal,
   });
   cleanups.push(gestures.destroy);
@@ -631,7 +652,11 @@ export async function createDashboard(
       row = t.closest<HTMLElement>('.row');
     if (!row) return;
     const id = row.dataset.id!,
-      f = shelf.files.find((f) => f.id === id)!;
+      f = shelf.files.find((f) => f.id === id);
+    if (!f) {
+      e.preventDefault();
+      return;
+    }
     if (t.closest('.lead')) {
       if (counting(id) || !t.matches('.check')) e.preventDefault();
       if (!counting(id)) sel.toggle(id, selectable(), e.shiftKey);
