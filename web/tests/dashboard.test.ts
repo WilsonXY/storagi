@@ -440,7 +440,7 @@ test('direct checkbox clicks stay checked and shift selection selects a range', 
   expect(document.querySelector('#sel-count')?.textContent).toBe('2');
 });
 
-test('bulk deletion commits each copy after the grace period', async () => {
+test('bulk deletion commits every copy in one request after the grace period', async () => {
   vi.useFakeTimers();
   const api = service();
   await mount(api.fetcher);
@@ -449,14 +449,20 @@ test('bulk deletion commits each copy after the grace period', async () => {
   await vi.advanceTimersByTimeAsync(3999);
   expect(api.fetcher).toHaveBeenCalledTimes(2);
   await vi.advanceTimersByTimeAsync(1);
-  for (const id of ['new-id', 'old-id'])
-    expect(api.fetcher).toHaveBeenCalledWith(
-      `/api/files/${id}`,
-      expect.objectContaining({
-        method: 'DELETE',
-        headers: { 'X-CSRF-Token': 'test-csrf' },
-      }),
-    );
+  expect(api.fetcher).toHaveBeenCalledWith(
+    '/api/files/delete',
+    expect.objectContaining({
+      method: 'POST',
+      headers: {
+        'X-CSRF-Token': 'test-csrf',
+        'Content-Type': 'application/json',
+      },
+    }),
+  );
+  expect(bulkDeletes(api.fetcher).map((c) => c.ids)).toEqual([
+    ['new-id', 'old-id'],
+  ]);
+  expect(deletes(api.fetcher)).toEqual([]);
 });
 
 test('network failure retries automatically in ten seconds and expiry cancels pending deletion', async () => {
@@ -617,7 +623,7 @@ test('leaving the page sends pending deletes at once, inline and folded bulk, so
     };
   const fetcher = vi.fn(
     async (url: RequestInfo | URL, options?: RequestInit) =>
-      options?.method === 'DELETE'
+      ['DELETE', 'POST'].includes(options?.method ?? '')
         ? new Promise<Response>(() => {})
         : String(url) === '/api/files'
           ? new Response(JSON.stringify(three))
@@ -631,20 +637,66 @@ test('leaving the page sends pending deletes at once, inline and folded bulk, so
   click('[data-id="third-id"] .lead');
   click('#sel-delete');
   window.dispatchEvent(new Event('pagehide'));
-  const sent = (fetcher.mock.calls as unknown[][]).filter(
-    (c) => (c[1] as RequestInit | undefined)?.method === 'DELETE',
-  );
-  expect(sent.map((c) => String(c[0])).sort()).toEqual([
-    '/api/files/new-id',
-    '/api/files/old-id',
-    '/api/files/third-id',
+  const sent = bulkDeletes(fetcher);
+  expect(sent.map((c) => c.ids.sort())).toEqual([
+    ['new-id', 'old-id', 'third-id'],
   ]);
-  for (const c of sent)
-    expect(c[1]).toEqual(expect.objectContaining({ keepalive: true }));
+  expect(sent[0].init).toEqual(
+    expect.objectContaining({
+      keepalive: true,
+      headers: expect.objectContaining({ 'X-CSRF-Token': 'test-csrf' }),
+    }),
+  );
   await vi.advanceTimersByTimeAsync(10_000);
-  expect(deletes(fetcher)).toHaveLength(3);
+  expect(bulkDeletes(fetcher)).toHaveLength(1);
+  expect(deletes(fetcher)).toEqual([]);
   expect(document.querySelector('[data-undo]')).toBeNull();
   expect(document.querySelector('#notice button')).toBeNull();
+});
+test('leaving the page with more than 256 pending deletes sends them all in one keepalive request', async () => {
+  vi.useFakeTimers();
+  const api = service(),
+    files = Array.from({ length: 300 }, (_, i) => ({
+      ...listing.files[0],
+      id: `file-${i}`,
+    }));
+  const fetcher = vi.fn(async (url: RequestInfo | URL) =>
+    String(url) === '/api/files'
+      ? new Response(JSON.stringify({ ...listing, files }))
+      : api.fetcher(url),
+  );
+  await mount(fetcher as typeof api.fetcher);
+  click('#select-all');
+  click('#sel-delete');
+  window.dispatchEvent(new Event('pagehide'));
+  const sent = bulkDeletes(fetcher);
+  expect(sent).toHaveLength(1);
+  expect(sent[0].init.keepalive).toBe(true);
+  expect(sent[0].ids.sort()).toEqual(files.map((f) => f.id).sort());
+  expect(deletes(fetcher)).toEqual([]);
+});
+test('a page restored after closing drops the deleted copies, keeps the failed one and says so', async () => {
+  vi.useFakeTimers();
+  let files = listing.files;
+  const api = service();
+  const fetcher = vi.fn(async (url: RequestInfo | URL) => {
+    if (String(url) === '/api/files/delete') {
+      files = files.filter((f) => f.id === 'old-id');
+      return new Response(JSON.stringify({ failed: ['old-id'] }));
+    }
+    return String(url) === '/api/files'
+      ? new Response(JSON.stringify({ ...listing, files }))
+      : api.fetcher(url);
+  });
+  await mount(fetcher as typeof api.fetcher);
+  click('#select-all');
+  click('#sel-delete');
+  window.dispatchEvent(new Event('pagehide'));
+  await vi.advanceTimersByTimeAsync(1000);
+  expect(rows().map((r) => r.dataset.id)).toEqual(['old-id']);
+  expect(document.querySelector('#notice span')?.textContent).toMatch(
+    /could not complete/,
+  );
 });
 test('a delete whose grace simply runs out does not use keepalive', async () => {
   vi.useFakeTimers();
@@ -781,26 +833,6 @@ test('a second bulk delete inside the grace keeps Undo for both batches', async 
     ),
   ).toHaveLength(0);
 });
-test('a bulk delete treats an already-removed copy as deleted and still deletes the rest', async () => {
-  vi.useFakeTimers();
-  const api = service();
-  const deleted: string[] = [];
-  const fetcher = vi.fn(
-    async (url: RequestInfo | URL, options?: RequestInit) => {
-      if (options?.method !== 'DELETE') return api.fetcher(url);
-      deleted.push(String(url));
-      return String(url).endsWith('/new-id')
-        ? new Response(JSON.stringify({ error: 'Not found' }), { status: 404 })
-        : new Response(null, { status: 204 });
-    },
-  );
-  await mount(fetcher as typeof api.fetcher);
-  click('#select-all');
-  click('#sel-delete');
-  await vi.advanceTimersByTimeAsync(6500);
-  expect(deleted).toEqual(['/api/files/new-id', '/api/files/old-id']);
-  expect(document.querySelector('#notice')).toBeNull();
-});
 test('notices raised during an Undo show afterwards, in order, each message once', async () => {
   vi.useFakeTimers();
   await mount();
@@ -842,6 +874,16 @@ const deletes = (fetcher: { mock: { calls: unknown[][] } }) =>
   fetcher.mock.calls
     .filter((c) => (c[1] as RequestInit | undefined)?.method === 'DELETE')
     .map((c) => String(c[0]));
+const bulkDeletes = (fetcher: { mock: { calls: unknown[][] } }) =>
+  fetcher.mock.calls
+    .filter((c) => String(c[0]) === '/api/files/delete')
+    .map((c) => {
+      const init = c[1] as RequestInit;
+      return {
+        init,
+        ids: JSON.parse(String(init.body)).ids as string[],
+      };
+    });
 test('a row already deleted inline is left out of a bulk delete, so either Undo really keeps it', async () => {
   vi.useFakeTimers();
   const api = service();
@@ -885,33 +927,33 @@ test('a non-offline first-load failure does not print a 1970 "Updated" time', as
     'Updated —',
   );
 });
-test('delete failures: a single 404 counts as deleted; a 500 on one copy still deletes the rest and reports once', async () => {
+test('delete failures: a single 404 counts as deleted; one failed copy of a bulk delete stays and is reported once', async () => {
   vi.useFakeTimers();
   const api = service();
-  let failNew = 404;
   const fetcher = vi.fn(
     async (url: RequestInfo | URL, options?: RequestInit) =>
-      options?.method !== 'DELETE'
-        ? api.fetcher(url)
-        : String(url).endsWith('/new-id')
-          ? new Response(JSON.stringify({ error: 'boom' }), { status: failNew })
-          : new Response(null, { status: 204 }),
+      options?.method === 'DELETE'
+        ? new Response(JSON.stringify({ error: 'boom' }), { status: 404 })
+        : String(url) === '/api/files/delete'
+          ? new Response(JSON.stringify({ failed: ['new-id'] }))
+          : api.fetcher(url),
   );
   await mount(fetcher as typeof api.fetcher);
   click('[data-del="new-id"]');
   click('[data-confirm="new-id"]');
   await vi.advanceTimersByTimeAsync(6500);
   expect(document.querySelector('#notice')).toBeNull();
-  failNew = 500;
   click('#select-all');
   click('#sel-delete');
   await vi.advanceTimersByTimeAsync(6500);
-  expect(deletes(fetcher)).toEqual([
-    '/api/files/new-id',
-    '/api/files/new-id',
-    '/api/files/old-id',
+  expect(deletes(fetcher)).toEqual(['/api/files/new-id']);
+  expect(bulkDeletes(fetcher).map((c) => c.ids)).toEqual([
+    ['new-id', 'old-id'],
   ]);
-  expect(document.querySelector('#notice span')?.textContent).toBe('boom');
+  expect(rows().map((r) => r.dataset.id)).toContain('new-id');
+  expect(document.querySelector('#notice span')?.textContent).toMatch(
+    /could not complete/,
+  );
 });
 test('a bulk batch whose DELETEs have started is not folded into a later Undo', async () => {
   vi.useFakeTimers();

@@ -38,6 +38,7 @@ import { createRetentionSetting } from './retention-setting';
 import { createHoverPreview, previewKind } from './hover-preview';
 import type {
   FileListing,
+  FilesDeleted,
   SessionInfo,
   ShelfFile,
 } from '../../server/src/contract';
@@ -236,6 +237,13 @@ export async function createDashboard(
   const deletes = deleteQueue({
     remove: (id) =>
       request(`/api/files/${encodeURIComponent(id)}`, { method: 'DELETE' }),
+    removeMany: async (ids) => {
+      const response = await request('/api/files/delete', {
+        method: 'POST',
+        body: { ids },
+      });
+      return ((await response.json()) as FilesDeleted).failed;
+    },
     render: renderRows,
     tick: (ids, seconds) => {
       for (const id of ids) {
