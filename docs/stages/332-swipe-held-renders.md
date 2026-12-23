@@ -10,7 +10,7 @@
 
 ## Decisions
 
-- **The rule**, in `rowGestures` (`web/src/gestures.ts`, `render`): during a gesture no row is added, removed or moved, but every row shows its current delete state. The one exception is a deleted row while it slides out, which keeps its old look until it is gone. The full redraw runs once when the gesture ends, as before.
+- **The rule**, in `rowGestures` (`web/src/gestures.ts`, `render`): during a gesture no row is added, removed or moved, but every row shows its current delete state. The one exception is a deleted row while it slides out, which keeps its old look until it is gone. Rows due to disappear (bulk-deleted, or no longer on the shelf) are also left as they are. The full redraw runs once when the gesture ends, as before.
 - **Queueing one render was not enough.** The redraw at the end already does that, and focus needs the confirm buttons straight away.
 - **Deferring only the swiped row was too much.** A refresh would then insert or remove rows around the moving one, against [ADR 0014](../adr/0014-browser-behaviour-the-dashboard-relies-on.md).
 - **Ending the animation early on a tap was rejected**: it cuts the exit short, which the owner would see.
@@ -20,6 +20,8 @@
 Both workarounds are removed; neither turned out to be necessary.
 
 ## Changes
+
+Code in `7e66412` and `7b180f8`; later commits change only these records.
 
 - `web/src/gestures.ts`: `rowGestures` takes `draw` (whole list) and `update` (one row) and returns `render`.
 - `web/src/text-shelf.ts`: `updateCard`, moved out of the old `render`, is the only code that sets a card's delete buttons.
@@ -40,6 +42,7 @@ Two things improve as a result. In the Inbox, tapping Delete on another row duri
 
 - **Existing, not changed:** the phone menu drag checks only the Inbox's `busy()`, so on Text the menu can be dragged open while a Text row settles. The same happens on `814cb86`.
 - **Existing, not changed:** if the first Text card's delete finishes while another row is swiped, focus goes to that card's hidden Copy button and is lost.
+- **Existing, not changed:** if a file leaves the shelf during a drag selection, the drag can add it back to the selection. The count stays right and no wrong file is deleted; a bulk delete straight afterwards would report one copy too many.
 - Some runs of the browser script failed because of the script, not the dashboard. On the overloaded test machine the slowed animation or the four-second grace ended before its next step. Its Select all click also sometimes came in the same instant as the release, and `rowGestures` swallows the click that ends a gesture: six of six clicks at 0 ms were swallowed, none of six at 50 ms. That guard is unchanged.
 - Not tried on a physical phone or in Safari.
 
