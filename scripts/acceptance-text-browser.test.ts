@@ -100,6 +100,7 @@ test('text moves between two browser devices using the actual authenticated serv
       });
     const proveToastCenter = async (page: any, content = true) => {
       await page.locator('#notice').waitFor({ state: 'visible' });
+      await page.clock.runFor(50);
       await page.waitForFunction(
         () => !document.querySelector('#notice')?.classList.contains('out'),
       );
@@ -511,6 +512,9 @@ test('text moves between two browser devices using the actual authenticated serv
     await opened.waitForLoadState();
     assert.equal(opened.url(), link);
     await opened.close();
+    await sender.clock.pauseAt(
+      await sender.evaluate(() => Date.now() + 10_000),
+    );
     for (const width of [390, 728, 860, 861, 1000, 1440, 1920]) {
       await sender.setViewportSize({ width, height: 1000 });
       await sender.locator('[data-text-copy]').click();
@@ -597,6 +601,7 @@ test('text moves between two browser devices using the actual authenticated serv
       path: path.join(artifacts, 'text-copied-1440.png'),
       fullPage: true,
     });
+    await sender.clock.resume();
 
     assert.equal(
       await sender.evaluate(() => navigator.clipboard.readText()),
