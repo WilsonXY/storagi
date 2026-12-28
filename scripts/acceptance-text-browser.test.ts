@@ -100,6 +100,7 @@ test('text moves between two browser devices using the actual authenticated serv
       });
     const proveToastCenter = async (page: any, content = true) => {
       await page.locator('#notice').waitFor({ state: 'visible' });
+      await page.clock.runFor(50);
       await page.waitForFunction(
         () => !document.querySelector('#notice')?.classList.contains('out'),
       );
@@ -185,29 +186,6 @@ test('text moves between two browser devices using the actual authenticated serv
       await page.screenshot({ path: path.join(artifacts, shot) });
     };
     const sender = await desktop.newPage();
-    await sender.addInitScript(() => {
-      const fetch = window.fetch;
-      (window as any).textReads = 0;
-      let beforeRefresh = 0;
-      document.addEventListener(
-        'click',
-        (event) => {
-          if ((event.target as Element).closest('#refresh'))
-            beforeRefresh = (window as any).textReads;
-        },
-        true,
-      );
-      window.addEventListener('click', (event) => {
-        if ((event.target as Element).closest('#refresh'))
-          (window as any).refreshReads =
-            (window as any).textReads - beforeRefresh;
-      });
-      window.fetch = (input: RequestInfo | URL, init?: RequestInit) => {
-        if (String(input) === '/api/texts' && (init?.method ?? 'GET') === 'GET')
-          (window as any).textReads++;
-        return fetch.call(window, input, init);
-      };
-    });
     const receiver = await phone.newPage();
     let releaseLoading!: () => void;
     const loadingGate = new Promise<void>((resolve) => {
@@ -332,9 +310,16 @@ test('text moves between two browser devices using the actual authenticated serv
         'none',
       );
 
-      await page.waitForFunction(
-        "(() => {const c=document.querySelector('#text-pond');if(!c?.width||!c?.height)return false;return c.getContext('2d').getImageData(0,0,c.width,c.height).data.some((v,i)=>i%4===3&&v>0)})()",
-      );
+      await page.waitForFunction(() => {
+        const pond = document.querySelector(
+          '#text-pond',
+        ) as HTMLCanvasElement | null;
+        if (!pond?.width || !pond.height) return false;
+        return pond
+          .getContext('2d')!
+          .getImageData(0, 0, pond.width, pond.height)
+          .data.some((value, index) => index % 4 === 3 && value > 0);
+      });
     }
     await sender.screenshot({
       path: path.join(artifacts, 'text-empty-1440.png'),
@@ -527,6 +512,9 @@ test('text moves between two browser devices using the actual authenticated serv
     await opened.waitForLoadState();
     assert.equal(opened.url(), link);
     await opened.close();
+    await sender.clock.pauseAt(
+      await sender.evaluate(() => Date.now() + 10_000),
+    );
     for (const width of [390, 728, 860, 861, 1000, 1440, 1920]) {
       await sender.setViewportSize({ width, height: 1000 });
       await sender.locator('[data-text-copy]').click();
@@ -613,6 +601,7 @@ test('text moves between two browser devices using the actual authenticated serv
       path: path.join(artifacts, 'text-copied-1440.png'),
       fullPage: true,
     });
+    await sender.clock.resume();
 
     assert.equal(
       await sender.evaluate(() => navigator.clipboard.readText()),
@@ -1366,6 +1355,11 @@ test('text moves between two browser devices using the actual authenticated serv
     await navigate(sender, 'text');
     await sender.locator('#text-draft').fill('Synthetic scroll proof');
     await sender.locator('#text-send').click();
+    await sender.waitForFunction(
+      () =>
+        (document.querySelector('#text-draft') as HTMLTextAreaElement).value ===
+        '',
+    );
     await sender.locator('#text-error').waitFor({ state: 'hidden' });
     await sender.evaluate(async () => {
       const session = await (await fetch('/api/session')).json();
@@ -1384,14 +1378,28 @@ test('text moves between two browser devices using the actual authenticated serv
           throw new Error(`Fixture send failed: ${response.status}`);
       }
     });
-    let refreshRead = false;
-    for (let attempt = 0; attempt < 10 && !refreshRead; attempt++) {
-      await sender.locator('#refresh').click();
-      refreshRead = await sender.evaluate(
-        () => (window as any).refreshReads > 0,
-      );
-    }
-    assert.ok(refreshRead, 'manual Refresh itself starts a fresh Text read');
+    await sender.clock.pauseAt(
+      await sender.evaluate(() => Date.now() + 10_000),
+    );
+    await sender.locator('#fresh.busy').waitFor({ state: 'detached' });
+    let textReads = 0;
+    const countTextRead = (request: any) => {
+      if (
+        request.method() === 'GET' &&
+        new URL(request.url()).pathname === '/api/texts'
+      )
+        textReads++;
+    };
+    sender.on('request', countTextRead);
+    await sender.locator('#refresh').click();
+    await sender.locator('#fresh.busy').waitFor({ state: 'detached' });
+    sender.off('request', countTextRead);
+    assert.equal(
+      textReads,
+      1,
+      'one Refresh click starts exactly one Text read',
+    );
+    await sender.clock.resume();
     await sender.locator('#text-items article').nth(14).waitFor();
     await sender.setViewportSize({ width: 1440, height: 1400 });
     await sender.evaluate(() => window.scrollTo(0, 0));
@@ -1444,7 +1452,9 @@ test('text moves between two browser devices using the actual authenticated serv
             ),
           ),
         );
-      await sender.clock.pauseAt(await sender.evaluate(() => Date.now() + 100));
+      await sender.clock.pauseAt(
+        await sender.evaluate(() => Date.now() + 10_000),
+      );
       await Promise.all([refreshed(), sender.locator('#refresh').click()]);
       await sender.locator('#fresh.busy').waitFor({ state: 'detached' });
       let gets = 0;
