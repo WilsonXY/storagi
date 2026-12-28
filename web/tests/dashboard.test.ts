@@ -1315,6 +1315,17 @@ test('confirming a delete on a ticked row while another slides out unticks it at
   expect(two.classList.contains('selected')).toBe(false);
   expect(two.querySelector<HTMLInputElement>('.check')!.checked).toBe(false);
 });
+test('rows bulk-deleted while another row slides out keep their look until it settles, then leave', async () => {
+  await mountFiles('one', 'two', 'three');
+  click('[data-id="two"] .check');
+  swipeRow('one');
+  await vi.advanceTimersByTimeAsync(150);
+  click('#sel-delete');
+  expect(ids()).toEqual(['one', 'two', 'three']);
+  expect(document.querySelector('[data-undo="two"]')).toBeNull();
+  await vi.advanceTimersByTimeAsync(200);
+  expect(ids()).toEqual(['one', 'three']);
+});
 test('an Inbox row whose delete finishes during a swipe cannot be selected again', async () => {
   const { list } = await mountFiles('one', 'two', 'three');
   const count = () => document.querySelector('#sel-count')?.textContent;

@@ -451,16 +451,17 @@ export async function createDashboard(
     if (active) gestures.render();
   }
   function updateRow(el: HTMLElement) {
-    const f = shelf.files.find((f) => f.id === el.dataset.id),
+    const id = el.dataset.id!,
       acts = el.querySelector<HTMLElement>('.acts')!;
-    if (!f || hidden(f.id)) return;
-    if (acts.dataset.state === (deletes.get(f.id)?.state ?? '')) return;
+    if (acts.dataset.state === (deletes.get(id)?.state ?? '')) return;
+    const f = shelf.files.find((f) => f.id === id);
+    if (!f || hidden(id)) return;
     const fresh = document.createElement('div');
     fresh.innerHTML = row(
       f,
       shelf.files.some((x) => x !== f && x.name === f.name),
     );
-    el.classList.toggle('ghost', counting(f.id));
+    el.classList.toggle('ghost', counting(id));
     acts.replaceWith(fresh.querySelector('.acts')!);
     syncRow(el);
   }

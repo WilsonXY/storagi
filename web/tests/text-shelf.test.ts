@@ -528,7 +528,9 @@ function swipe(
   target?: Element,
   pointerType = 'touch',
 ) {
-  const card = document.querySelector<HTMLElement>('.text-card')!;
+  const card =
+    target?.closest<HTMLElement>('.text-card') ??
+    document.querySelector<HTMLElement>('.text-card')!;
   Object.defineProperty(card, 'offsetWidth', {
     configurable: true,
     value: 400,
@@ -1083,4 +1085,16 @@ test('a Text delete that finishes during a swipe never offers its buttons again'
   expect(inCard('two', '.text-deleting').hidden).toBe(false);
   await vi.advanceTimersByTimeAsync(200);
   expect(cards()).toEqual(['one']);
+});
+
+test('a Text row restored after a swipe updates normally while another row springs back', async () => {
+  const { start } = await settling(-180, 'one', 'two');
+  await start();
+  await vi.advanceTimersByTimeAsync(200);
+  inCard('one', '[data-text-undo]').click();
+  swipe(-30, 0, false, inCard('two', 'pre'));
+  await vi.advanceTimersByTimeAsync(1);
+  inCard('one', '[data-text-delete]').click();
+  expect(inCard('one', '.text-delete-confirm').hidden).toBe(false);
+  expect(document.activeElement).toBe(inCard('one', '[data-text-cancel]'));
 });
