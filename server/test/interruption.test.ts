@@ -5,6 +5,7 @@ import { stat } from 'node:fs/promises';
 import { setTimeout as delay } from 'node:timers/promises';
 import path from 'node:path';
 import { fixture } from './fixtures.js';
+import { untilWritten } from './waits.js';
 test('a broken PATCH retains real received bytes and resumes after service restart with exact integrity', async () => {
   const f = await fixture();
   try {
@@ -32,17 +33,7 @@ test('a broken PATCH retains real received bytes and resumes after service resta
       request.on('error', () => resolve()),
     );
     request.write('abc');
-    let written = 0;
-    for (let i = 0; i < 100; i++) {
-      written = (await stat(path.join(f.app.storage.filesDir, id))).size;
-      if (written === 3) break;
-      await delay(10);
-    }
-    assert.equal(
-      written,
-      3,
-      'actual bytes arrived on disk before socket failure',
-    );
+    await untilWritten(f, id, 3);
     request.destroy();
     await broken;
     const head = await f.request(location, {
@@ -107,13 +98,7 @@ test('cleanup waits for an active write and rechecks refreshed retention before 
       request.once('error', reject);
     });
     request.write('abc');
-    let written = 0;
-    for (let i = 0; i < 100; i++) {
-      written = (await stat(path.join(f.app.storage.filesDir, id))).size;
-      if (written === 3) break;
-      await delay(10);
-    }
-    assert.equal(written, 3);
+    await untilWritten(f, id, 3);
     f.setNow(f.now() + DAY);
     let cleaned = false;
     const cleanup = f.app.cleanup().then(() => {
@@ -164,13 +149,7 @@ test('HEAD promptly takes over a half-open PATCH and resumes from its durable of
     request.on('response', (res) => res.resume());
     request.on('error', () => {});
     request.write('abc');
-    let written = 0;
-    for (let i = 0; i < 100; i++) {
-      written = (await stat(path.join(f.app.storage.filesDir, id))).size;
-      if (written === 3) break;
-      await delay(10);
-    }
-    assert.equal(written, 3);
+    await untilWritten(f, id, 3);
     const start = Date.now(),
       head = await f.request(location, {
         method: 'HEAD',
@@ -235,13 +214,7 @@ for (const route of ['files', 'uploads'])
       request.on('response', (res) => res.resume());
       request.on('error', () => {});
       request.write('abc');
-      let written = 0;
-      for (let i = 0; i < 100; i++) {
-        written = (await stat(path.join(f.app.storage.filesDir, id))).size;
-        if (written === 3) break;
-        await delay(10);
-      }
-      assert.equal(written, 3);
+      await untilWritten(f, id, 3);
       const removed = await f.request(`/api/${route}/${id}`, {
         method: 'DELETE',
         headers: f.headers,

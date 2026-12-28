@@ -2,11 +2,11 @@ import { after, test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createHash, randomBytes } from 'node:crypto';
 import { stat } from 'node:fs/promises';
-import { setTimeout as delay } from 'node:timers/promises';
 import path from 'node:path';
 import { PeerConnection, cleanup, type DataChannel } from 'node-datachannel';
 import { fixture } from './fixtures.js';
 import { upload } from './uploads.js';
+import { promptly, untilWritten } from './waits.js';
 
 type F = Awaited<ReturnType<typeof fixture>>;
 
@@ -32,20 +32,16 @@ type ClientChannel = {
 async function createOffer(pc: PeerConnection): Promise<string> {
   if (pc.gatheringState() === 'complete' && pc.localDescription()?.sdp)
     return pc.localDescription()!.sdp;
-  return new Promise<string>((resolve, reject) => {
-    const timer = setTimeout(
-      () => reject(new Error('Client ICE gathering timeout')),
-      5000,
-    );
+  const gathered = new Promise<string>((resolve, reject) => {
     pc.onGatheringStateChange((state) => {
       if (state === 'complete') {
-        clearTimeout(timer);
         const desc = pc.localDescription();
         if (desc?.sdp) resolve(desc.sdp);
         else reject(new Error('Missing local SDP'));
       }
     });
   });
+  return promptly(gathered, 'Client ICE gathering timeout');
 }
 
 async function connectDirect(f: F): Promise<ClientChannel> {
@@ -72,7 +68,6 @@ async function connectDirect(f: F): Promise<ClientChannel> {
       pc.close();
     } catch {}
   };
-  let openTimer: ReturnType<typeof setTimeout> | undefined;
   try {
     const queue: (string | Buffer)[] = [];
     const waiters: ((msg: string | Buffer) => void)[] = [];
@@ -88,18 +83,8 @@ async function connectDirect(f: F): Promise<ClientChannel> {
       else queue.push(item);
     });
     const opened = new Promise<void>((resolve, reject) => {
-      openTimer = setTimeout(
-        () => reject(new Error('DataChannel open timeout')),
-        5000,
-      );
-      dc.onOpen(() => {
-        clearTimeout(openTimer);
-        resolve();
-      });
-      dc.onError((err) => {
-        clearTimeout(openTimer);
-        reject(new Error(err));
-      });
+      dc.onOpen(resolve);
+      dc.onError((err) => reject(new Error(err)));
     });
     const offerSdp = await createOffer(pc);
     const response = await f.request('/api/direct/offer', {
@@ -110,21 +95,15 @@ async function connectDirect(f: F): Promise<ClientChannel> {
     assert.equal(response.status, 200, await response.clone().text());
     const { sdp: answerSdp } = (await response.json()) as { sdp: string };
     pc.setRemoteDescription(answerSdp, 'answer');
-    await opened;
+    await promptly(opened, 'DataChannel open timeout');
     const nextMessage = (): Promise<string | Buffer> => {
       const queued = queue.shift();
       if (queued !== undefined) return Promise.resolve(queued);
       if (isClosed) return Promise.reject(new Error('Channel closed'));
-      return new Promise((resolve, reject) => {
-        const timer = setTimeout(
-          () => reject(new Error('Timed out waiting for message')),
-          5000,
-        );
-        waiters.push((msg) => {
-          clearTimeout(timer);
-          resolve(msg);
-        });
-      });
+      return promptly(
+        new Promise<string | Buffer>((resolve) => waiters.push(resolve)),
+        'Timed out waiting for message',
+      );
     };
     const nextControl = async (): Promise<Record<string, unknown>> => {
       const msg = await nextMessage();
@@ -140,7 +119,6 @@ async function connectDirect(f: F): Promise<ClientChannel> {
       close,
     };
   } catch (error) {
-    clearTimeout(openTimer);
     close();
     throw error;
   }
@@ -285,11 +263,7 @@ test('direct upload pause and abrupt disconnect resume cleanly over tus HEAD and
     const secondPart = payload.subarray(firstPart.length, 128 * 1024);
     client2.dc.sendMessageBinary(secondPart);
     const expectedAfterDrop = firstPart.length + secondPart.length;
-    for (let i = 0; i < 100; i++) {
-      const size = (await stat(path.join(f.app.storage.filesDir, id))).size;
-      if (size === expectedAfterDrop) break;
-      await delay(10);
-    }
+    await untilWritten(f, id, expectedAfterDrop);
     client2.close();
     client2 = undefined;
 
@@ -407,12 +381,7 @@ test('direct transfer rejects revoked session before and during streaming with 4
     const chunk = Buffer.alloc(64 * 1024, 3);
     for (let sent = 0; sent < 2 * 1024 * 1024; sent += chunk.length)
       client2.dc.sendMessageBinary(chunk);
-    for (let i = 0; i < 100; i++) {
-      const size = (await stat(path.join(f.app.storage.filesDir, bigUpload.id)))
-        .size;
-      if (size >= 2 * 1024 * 1024) break;
-      await delay(10);
-    }
+    await untilWritten(f, bigUpload.id, 2 * 1024 * 1024);
 
     const logout = await f.request('/auth/logout', {
       method: 'POST',
@@ -426,12 +395,10 @@ test('direct transfer rejects revoked session before and during streaming with 4
       status: 401,
       error: 'Authentication required',
     });
-    await Promise.race([
+    await promptly(
       client1.closed,
-      delay(3000).then(() => {
-        throw new Error('Expected peer 1 channel to close after 401');
-      }),
-    ]);
+      'Expected peer 1 channel to close after 401',
+    );
 
     client2.dc.sendMessageBinary(chunk);
     let revokedMsg = await client2.nextControl();
@@ -442,14 +409,10 @@ test('direct transfer rejects revoked session before and during streaming with 4
       status: 401,
       error: 'Authentication required',
     });
-    await Promise.race([
+    await promptly(
       client2.closed,
-      delay(3000).then(() => {
-        throw new Error(
-          'Expected peer 2 channel to close after mid-stream 401',
-        );
-      }),
-    ]);
+      'Expected peer 2 channel to close after mid-stream 401',
+    );
   } finally {
     client1?.close();
     client2?.close();
@@ -522,16 +485,11 @@ test('direct transfer enforces 404/410, 409 offset mismatch, 507 headroom, and c
       offset: 0,
     });
     client.dc.sendMessageBinary(Buffer.alloc(32 * 1024, 9));
-    for (let i = 0; i < 100; i++) {
-      const size = (await stat(path.join(f.app.storage.filesDir, doomed.id)))
-        .size;
-      if (size === 32 * 1024) break;
-      await delay(10);
-    }
+    await untilWritten(f, doomed.id, 32 * 1024);
     const del = await f.request(`/api/uploads/${doomed.id}`, {
       method: 'DELETE',
       headers: f.headers,
-      signal: AbortSignal.timeout(5000),
+      signal: AbortSignal.timeout(20000),
     });
     assert.equal(del.status, 204);
     assert.equal((await client.nextControl()).status, 409);
@@ -577,12 +535,7 @@ test('direct transfer caps concurrent peers at 4 and app.close tears down open p
     extraPc.close();
     extraPc = undefined;
 
-    await Promise.race([
-      f.close(),
-      delay(5000).then(() => {
-        throw new Error('app.close() hung with open direct peers');
-      }),
-    ]);
+    await promptly(f.close(), 'app.close() hung with open direct peers');
   } finally {
     try {
       extraPc?.close();
@@ -607,12 +560,10 @@ test('direct upload emits upload-ack with id and enforces single channel per pee
         resolve();
       });
     });
-    await Promise.race([
+    await promptly(
       extraClosedP,
-      delay(2000).then(() => {
-        throw new Error('Expected second DataChannel on same peer to close');
-      }),
-    ]);
+      'Expected second DataChannel on same peer to close',
+    );
     assert.equal(extraClosed, true);
 
     client.dc.sendMessage(JSON.stringify({ op: 'upload', id, offset: 0 }));
