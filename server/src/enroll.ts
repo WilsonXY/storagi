@@ -55,7 +55,6 @@ export async function startEnrollment(config: oidc.Configuration, port = 8989) {
   server.listen(port, '127.0.0.1');
   await once(server, 'listening');
   const callback = `http://127.0.0.1:${(server.address() as { port: number }).port}/callback`;
-  oidc.allowInsecureRequests(config);
   const url = oidc.buildAuthorizationUrl(config, {
     redirect_uri: callback,
     scope: 'openid',

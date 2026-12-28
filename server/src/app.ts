@@ -147,18 +147,17 @@ const previewArgs = {
     'mp4',
   ],
 };
-let transcoding = 0;
 function preview(
+  slots: { used: number },
   fd: number,
   kind: 'image' | 'video',
   res: http.ServerResponse,
 ) {
   return new Promise<Buffer>((resolve, reject) => {
-    if (transcoding >= 2) throw new HttpError(503, 'Too many previews');
-    transcoding++;
+    if (slots.used >= 2) throw new HttpError(503, 'Too many previews');
     let released = false;
     const release = () => {
-      if (!released) transcoding--;
+      if (!released) slots.used--;
       released = true;
     };
     const child = spawn(
@@ -175,13 +174,14 @@ function preview(
         killSignal: 'SIGKILL',
       },
     );
+    slots.used++;
     const chunks: Buffer[] = [],
       cap = 8 * 1024 * 1024,
       stop = () => child.kill('SIGKILL');
     let size = 0;
     res.once('close', stop);
     if (res.destroyed) stop();
-    child.stdout!.on('data', (chunk: Buffer) => {
+    child.stdout?.on('data', (chunk: Buffer) => {
       chunks.push(chunk);
       if ((size += chunk.length) > cap) stop();
     });
@@ -283,6 +283,7 @@ export async function createApp(config: Config, options: AppOptions = {}) {
   const agents = new Agents(storage),
     transfers = new Transfers(storage),
     locks = new FileLocks(),
+    previewSlots = { used: 0 },
     direct = new DirectTransfers(config.origin, storage, transfers, locks);
   function principal(
     cookie: string | null | undefined,
@@ -485,7 +486,7 @@ export async function createApp(config: Config, options: AppOptions = {}) {
         return async () => {
           let body;
           try {
-            body = await preview(file.fd, kind, res);
+            body = await preview(previewSlots, file.fd, kind, res);
           } finally {
             await file.close();
             release();
