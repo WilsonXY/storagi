@@ -452,10 +452,11 @@ export async function createDashboard(
   }
   function updateRow(el: HTMLElement) {
     const id = el.dataset.id!,
+      state = deletes.get(id),
       acts = el.querySelector<HTMLElement>('.acts')!;
-    if (acts.dataset.state === (deletes.get(id)?.state ?? '')) return;
+    if (state?.bulk || acts.dataset.state === (state?.state ?? '')) return;
     const f = shelf.files.find((f) => f.id === id);
-    if (!f || hidden(id)) return;
+    if (!f) return;
     const fresh = document.createElement('div');
     fresh.innerHTML = row(
       f,

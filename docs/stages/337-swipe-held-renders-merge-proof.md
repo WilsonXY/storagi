@@ -1,6 +1,6 @@
 # 337: Renders during a swipe, merge proof
 
-- Status: in progress, awaiting independent review
+- Status: completed; independent review PASS
 - Started / last updated: 2026-12-28 (Asia/Kuala_Lumpur)
 - Coordinator thread: T3 thread `70371e18-84b4-42ad-b487-9efa0da9f879`, which merges
 - Agent/task/thread identifiers: one T3 thread owned the stage; the reviewer is listed under Findings
@@ -15,7 +15,7 @@
 
 ## Changes
 
-- `web/src/dashboard.ts`, `updateRow`: compares a row's delete state before looking its file up. The old order searched the whole file list for every row on each update during a gesture. Behaviour is unchanged.
+- `web/src/dashboard.ts`, `updateRow`: checks a row's delete state, and whether it is being bulk-deleted, before looking its file up. The old order searched the whole file list for every row on each update during a gesture. Behaviour is unchanged.
 - Two tests for rules no test covered: rows bulk-deleted while another row slides out, and a restored Text row during the next swipe. The Text `swipe` test helper now sizes the card it swipes.
 
 ## Verification
@@ -30,6 +30,15 @@ Chromium runs used the real service with a synthetic owner, a paused page clock 
 - `format:check` and every part of `check`, run separately: comments, web 294, server 97, CLI 19, acceptance 11, deploy 155, type checks and builds pass. A first web run on an overloaded machine had two 20-second timeouts, in the shared refresh test and the font build test; both passed in the later full run.
 
 ## Findings and limitations
+
+Independent read-only review of `6155cad` by Antigravity, `gemini-4-neon`, `thought_level: high` (as requested; session logs not checked), in its own worktree: PASS, nothing blocking. It ran the two dashboard test files, type check, format and comment checks, and did not repeat the browser runs or timings.
+
+| Finding | Severity | Response |
+| --- | --- | --- |
+| Bulk-deleted rows still searched the file list on each update during a gesture | Suggestion | Fixed in the commit after `6155cad`; the random sequences and both test files were run again on it |
+| This record named no reviewer | Suggestion | Added |
+| The three existing problems of stage 332 | Existing | Confirmed the same on `main`; not changed |
+| Select all's own box can stay stale until the swipe settles | Existing | Already answered in [stage 333](333-swipe-held-renders-reviews.md); clicking it acts on the real state |
 
 - All three existing problems in stage 332 were reproduced on `main` and are no worse on the branch. The drag selection one reported "3 copies deleted" for two files and deleted nothing else.
 - Not tried on a physical phone or in Safari.
