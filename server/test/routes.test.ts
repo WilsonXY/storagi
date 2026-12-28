@@ -35,6 +35,7 @@ const PATHS = [
   '/api/agents',
   `/api/agents/${ID}`,
   '/api/files',
+  '/api/files/delete',
   `/api/files/${ID}`,
   `/api/files/${ID}/download`,
   `/api/files/${ID}/preview`,

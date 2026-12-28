@@ -37,6 +37,7 @@ export type FileListing = {
   reservedBytes: number;
   budgetBytes: number;
 };
+export type FilesDeleted = { failed: string[] };
 export type SessionInfo = {
   authenticated: true;
   csrfToken: string;

@@ -28,12 +28,13 @@ The HTTP acceptance suites use isolated storage and a signed synthetic OIDC prov
 
 ## CI
 
-[`.github/workflows/check.yml`](../.github/workflows/check.yml) runs on pull requests, pushes to `main`, weekly and on demand. It runs `npm run setup`, `npm run format:check`, `npm run secrets:history`, installs `ffmpeg`, runs `npm run check`, then installs a pinned Playwright Chromium and runs two browser checks against the real built dashboard and service with synthetic identities:
+[`.github/workflows/check.yml`](../.github/workflows/check.yml) runs on pull requests, pushes to `main`, weekly and on demand. It runs `npm run setup`, `npm run format:check`, `npm run secrets:history`, installs `ffmpeg`, runs `npm run check`, then installs a pinned Playwright Chromium and runs three browser checks against the real built dashboard and service with synthetic identities:
 
 - `scripts/acceptance-text-browser.test.ts`: Text sent in one browser arrives in another.
 - `scripts/acceptance-retention-browser.test.ts`: the shared Inbox/Text retention setting, its confirmation and Cancel/Escape, and a second browser seeing the saved policy.
+- `scripts/acceptance-bulk-delete-browser.test.ts`: 300 pending file deletes all reach the server when the page reloads, closes, or closes just after the grace.
 
-Locally these two need the optional Playwright prerequisites described in `scripts/acceptance-browser.mjs` (or `PLAYWRIGHT_MODULE` and `CHROME_EXECUTABLE`), and a built dashboard (`npm run build --prefix web`). Run them with `server/node_modules/.bin/tsx --test <script>`.
+Locally these need the optional Playwright prerequisites described in `scripts/acceptance-browser.mjs` (or `PLAYWRIGHT_MODULE` and `CHROME_EXECUTABLE`), and a built dashboard (`npm run build --prefix web`). Run them with `server/node_modules/.bin/tsx --test <script>`.
 
 ## Optional manual checks
 

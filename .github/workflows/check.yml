@@ -56,3 +56,5 @@ jobs:
         run: server/node_modules/.bin/tsx --test scripts/acceptance-text-browser.test.ts
       - name: Check shared Inbox and Text retention Settings
         run: server/node_modules/.bin/tsx --test scripts/acceptance-retention-browser.test.ts
+      - name: Check bulk deletes survive closing the page
+        run: server/node_modules/.bin/tsx --test scripts/acceptance-bulk-delete-browser.test.ts
