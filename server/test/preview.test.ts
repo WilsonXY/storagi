@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync, spawnSync } from 'node:child_process';
-import { chmod, readFile, rm, writeFile } from 'node:fs/promises';
+import { chmod, readFile, rm, symlink, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { fixture } from './fixtures.js';
 import { upload } from './uploads.js';
@@ -209,5 +209,19 @@ test('each app has its own preview slots', async () => {
     ffmpeg.restore();
     await busy.close();
     await idle.close();
+  }
+});
+
+test('a preview whose ffmpeg cannot be started does not keep its slot', async () => {
+  const f = await fixture(1000),
+    saved = process.env.PATH;
+  try {
+    await symlink('ffmpeg', path.join(f.dir, 'ffmpeg'));
+    const get = await previews(f);
+    process.env.PATH = f.dir;
+    assert.deepEqual([await get(), await get(), await get()], [500, 500, 500]);
+  } finally {
+    process.env.PATH = saved;
+    await f.close();
   }
 });

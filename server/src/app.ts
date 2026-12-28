@@ -154,7 +154,6 @@ function preview(
 ) {
   return new Promise<Buffer>((resolve, reject) => {
     if (slots.used >= 2) throw new HttpError(503, 'Too many previews');
-    slots.used++;
     let released = false;
     const release = () => {
       if (!released) slots.used--;
@@ -174,13 +173,14 @@ function preview(
         killSignal: 'SIGKILL',
       },
     );
+    slots.used++;
     const chunks: Buffer[] = [],
       cap = 8 * 1024 * 1024,
       stop = () => child.kill('SIGKILL');
     let size = 0;
     res.once('close', stop);
     if (res.destroyed) stop();
-    child.stdout!.on('data', (chunk: Buffer) => {
+    child.stdout?.on('data', (chunk: Buffer) => {
       chunks.push(chunk);
       if ((size += chunk.length) > cap) stop();
     });
