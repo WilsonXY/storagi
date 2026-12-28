@@ -68,7 +68,27 @@ export function createTextShelf(
     $('#text-count').hidden = size < LIMIT * 0.875;
   }
   function render() {
-    if (!alive || gestures?.busy()) return;
+    if (alive) gestures.render();
+  }
+  function updateCard(card: HTMLElement) {
+    const id = card.dataset.id!;
+    if (!items.some((x) => x.id === id)) return;
+    const state = deletes.get(id);
+    card.classList.toggle('text-pending', deletes.has(id));
+    card.querySelector<HTMLElement>('.text-delete-confirm')!.hidden =
+      state?.state !== 'confirm';
+    card.querySelector<HTMLElement>('[data-text-copy]')!.hidden = !!state;
+    card.querySelector<HTMLElement>('[data-text-delete]')!.hidden = !!state;
+    card.querySelector<HTMLElement>('.text-deleted')!.hidden =
+      state?.state !== 'deleted';
+    card.querySelector<HTMLElement>('.text-deleting')!.hidden =
+      state?.state !== 'deleting';
+    card.querySelector<HTMLButtonElement>('[data-text-undo]')!.hidden =
+      state?.state !== 'deleted';
+    card.querySelector<HTMLElement>('[data-text-clock]')!.textContent =
+      `${state?.left ?? GRACE_SECONDS}s`;
+  }
+  function draw() {
     const now = Date.now();
     items = items.filter((x) => Date.parse(x.expiresAt) > now);
     $('#text-shelf').classList.toggle('has-text', items.length > 0);
@@ -138,20 +158,7 @@ export function createTextShelf(
           : minutes >= 60
             ? `${Math.ceil(minutes / 60)}h left`
             : `${minutes}m left`;
-      const state = deletes.get(item.id);
-      card.classList.toggle('text-pending', deletes.has(item.id));
-      card.querySelector<HTMLElement>('.text-delete-confirm')!.hidden =
-        state?.state !== 'confirm';
-      card.querySelector<HTMLElement>('[data-text-copy]')!.hidden = !!state;
-      card.querySelector<HTMLElement>('[data-text-delete]')!.hidden = !!state;
-      card.querySelector<HTMLElement>('.text-deleted')!.hidden =
-        state?.state !== 'deleted';
-      card.querySelector<HTMLElement>('.text-deleting')!.hidden =
-        state?.state !== 'deleting';
-      card.querySelector<HTMLButtonElement>('[data-text-undo]')!.hidden =
-        state?.state !== 'deleted';
-      card.querySelector<HTMLElement>('[data-text-clock]')!.textContent =
-        `${state?.left ?? GRACE_SECONDS}s`;
+      updateCard(card);
       const time = card.querySelector('time')!;
       if (time.dateTime !== item.expiresAt) {
         time.dateTime = item.expiresAt;
@@ -309,10 +316,7 @@ export function createTextShelf(
       const confirm = button.hasAttribute('data-text-delete');
       if (confirm) deletes.confirm(item.id);
       else deletes.cancel(item.id);
-      card.querySelector<HTMLElement>('.text-delete-confirm')!.hidden =
-        !confirm;
-      card.querySelector<HTMLElement>('[data-text-delete]')!.hidden = confirm;
-      card.querySelector<HTMLElement>('[data-text-copy]')!.hidden = confirm;
+      render();
       card
         .querySelector<HTMLElement>(
           confirm ? '[data-text-cancel]' : '[data-text-delete]',
@@ -367,7 +371,8 @@ export function createTextShelf(
     engaged: (id) =>
       !active || !!deletes.get(id) || !!window.getSelection()?.toString(),
     remove: (id) => queueDelete(id),
-    render,
+    draw,
+    update: updateCard,
     signal: events.signal,
     rowSelector: '.text-card',
   });

@@ -19,7 +19,8 @@ export function rowGestures({
   order = () => [],
   engaged,
   remove,
-  render,
+  draw,
+  update,
   signal,
   rowSelector = '.row',
 }: {
@@ -28,7 +29,8 @@ export function rowGestures({
   order?: () => string[];
   engaged: (id: string) => boolean;
   remove: (id: string) => void;
-  render: () => void;
+  draw: () => void;
+  update: (row: HTMLElement) => void;
   signal: AbortSignal;
   rowSelector?: string;
 }) {
@@ -40,7 +42,15 @@ export function rowGestures({
     eat = false,
     frame = 0,
     settling = false,
+    leaving: HTMLElement | undefined,
     dead = false;
+  const busy = () => settling || !!wheel || (!!g && g.mode !== 'pending');
+  function render() {
+    if (dead) return;
+    if (!busy()) return draw();
+    for (const row of groups.querySelectorAll<HTMLElement>(rowSelector))
+      if (row !== leaving) update(row);
+  }
   const on = (
     target: EventTarget,
     type: string,
@@ -67,13 +77,17 @@ export function rowGestures({
   function finishSwipe(s: Swipe, commit: boolean) {
     const armed = commit && -s.x >= s.limit;
     settling = true;
-    if (armed && !dead) remove(s.row.dataset.id!);
+    if (armed && !dead) {
+      leaving = s.row;
+      remove(s.row.dataset.id!);
+    }
     const finish = () => {
       s.under.remove();
       s.row.style.transform = '';
       s.row.classList.remove('swiping');
       settling = false;
-      if (!dead) render();
+      leaving = undefined;
+      render();
     };
     if (s.row.animate) {
       s.row
@@ -311,7 +325,8 @@ export function rowGestures({
     }
   }
   return {
-    busy: () => settling || !!wheel || (!!g && g.mode !== 'pending'),
+    busy,
+    render,
     cancel,
     destroy() {
       dead = true;
