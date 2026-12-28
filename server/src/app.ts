@@ -230,6 +230,7 @@ export function findRoute(routes: Route[], method: string, pathname: string) {
   }
 }
 const ID = '([a-f0-9-]{36})';
+const DELETES_AT_ONCE = 6;
 function equal(a: string, b: string) {
   const x = Buffer.from(a),
     y = Buffer.from(b);
@@ -582,18 +583,22 @@ export async function createApp(config: Config, options: AppOptions = {}) {
     )
       throw new HttpError(400, 'Send an object containing file ids');
     recheck();
-    const unique: string[] = [...new Set(ids)];
-    const results = await Promise.allSettled(
-      unique.map((id) =>
-        locks.with(id, async () => {
-          recheck();
-          if (storage.get(id)) await transfers.remove(id);
-        }),
-      ),
+    const waiting = new Set<string>(ids).values(),
+      failed: string[] = [];
+    await Promise.all(
+      Array.from({ length: DELETES_AT_ONCE }, async () => {
+        for (const id of waiting)
+          try {
+            await locks.with(id, async () => {
+              recheck();
+              if (storage.get(id)) await transfers.remove(id);
+            });
+          } catch {
+            failed.push(id);
+          }
+      }),
     );
-    json(res, 200, {
-      failed: unique.filter((_, i) => results[i].status === 'rejected'),
-    } satisfies FilesDeleted);
+    json(res, 200, { failed } satisfies FilesDeleted);
   }
   const FILE_ID = new RegExp(`^${ID}$`),
     UPLOAD = new RegExp(`^/api/uploads(?:/${ID})?$`),

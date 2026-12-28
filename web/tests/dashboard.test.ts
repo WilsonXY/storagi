@@ -703,6 +703,25 @@ test('a page restored after closing drops the deleted copies, keeps the failed o
     /could not complete/,
   );
 });
+test('a bulk delete answered with something other than a result keeps every copy and says so', async () => {
+  vi.useFakeTimers();
+  const api = service();
+  for (const body of ['<h1>Sign in to this network</h1>', '{}', 'null']) {
+    const fetcher = vi.fn(async (url: RequestInfo | URL) =>
+      String(url) === '/api/files/delete'
+        ? new Response(body)
+        : api.fetcher(url),
+    );
+    await mount(fetcher as typeof api.fetcher);
+    click('#select-all');
+    click('#sel-delete');
+    await vi.advanceTimersByTimeAsync(6500);
+    expect(rows().map((r) => r.dataset.id)).toEqual(['new-id', 'old-id']);
+    expect(document.querySelector('#notice span')?.textContent).toMatch(
+      /could not complete/,
+    );
+  }
+});
 test('a delete whose grace simply runs out does not use keepalive', async () => {
   vi.useFakeTimers();
   const api = service();

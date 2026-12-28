@@ -241,7 +241,14 @@ export async function createDashboard(
         method: 'POST',
         body: { ids },
       });
-      return ((await response.json()) as FilesDeleted).failed;
+      const answer = (await response
+        .json()
+        .catch(() => null)) as FilesDeleted | null;
+      if (!Array.isArray(answer?.failed))
+        throw new Error(
+          'The host could not complete that request. Please try again.',
+        );
+      return answer.failed;
     },
     render: renderRows,
     tick: (ids, seconds) => {

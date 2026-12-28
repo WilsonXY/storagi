@@ -248,3 +248,27 @@ test('a bulk delete keeps the quota of a file still being downloaded until the d
     await f.close();
   }
 });
+
+test('other requests are answered while a large bulk delete is still running', async () => {
+  const f = await fixture();
+  try {
+    const ids: string[] = [];
+    for (let i = 0; i < 200; i++) ids.push(await add(f));
+    const forget = f.app.storage.forget;
+    let answered: Promise<number> | undefined;
+    f.app.storage.forget = function (id) {
+      answered ??= f
+        .request('/api/session', { headers: f.headers })
+        .then(() => left(f).length);
+      const until = performance.now() + 3;
+      while (performance.now() < until);
+      forget.call(this, id);
+    };
+    const response = await post(f, { ids });
+    assert.deepEqual(await response.json(), { failed: [] });
+    assert.deepEqual(left(f), []);
+    assert.notEqual(await answered, 0);
+  } finally {
+    await f.close();
+  }
+});
