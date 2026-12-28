@@ -98,6 +98,16 @@ test('flush asks removeMany once for every pending batch and gives each its own 
   expect(bulk).toHaveBeenCalledExactlyOnceWith(['c'], expect.any(Error));
 });
 
+test('flush leaves out items whose delete is already under way', async () => {
+  const removeMany = vi.fn(() => new Promise<string[]>(() => {}));
+  const { deletes } = setup(undefined, removeMany);
+  deletes.queue(['a', 'b'], { bulk: true });
+  await vi.advanceTimersByTimeAsync(4000);
+  deletes.queue(['c', 'd'], { bulk: true });
+  deletes.flush();
+  expect(removeMany.mock.calls).toEqual([[['a', 'b']], [['c', 'd']]]);
+});
+
 test('a flush whose one request fails restores every item', async () => {
   const lost = new Error('Failed to fetch');
   const { deletes, done } = setup(undefined, async () => {
