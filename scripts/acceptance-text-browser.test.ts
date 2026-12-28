@@ -309,9 +309,16 @@ test('text moves between two browser devices using the actual authenticated serv
         'none',
       );
 
-      await page.waitForFunction(
-        "(() => {const c=document.querySelector('#text-pond');if(!c?.width||!c?.height)return false;return c.getContext('2d').getImageData(0,0,c.width,c.height).data.some((v,i)=>i%4===3&&v>0)})()",
-      );
+      await page.waitForFunction(() => {
+        const pond = document.querySelector(
+          '#text-pond',
+        ) as HTMLCanvasElement | null;
+        if (!pond?.width || !pond.height) return false;
+        return pond
+          .getContext('2d')!
+          .getImageData(0, 0, pond.width, pond.height)
+          .data.some((value, index) => index % 4 === 3 && value > 0);
+      });
     }
     await sender.screenshot({
       path: path.join(artifacts, 'text-empty-1440.png'),
